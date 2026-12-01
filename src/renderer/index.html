@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' file: data:; media-src file:;">
+<title>Video Compressor</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app" id="app">
+  <div class="main">
+    <aside class="left">
+      <div class="lhead"><h2>Очередь <span class="cnt" id="count"></span></h2><button class="btn sm" id="btn-add">＋ Добавить</button></div>
+      <div class="drop" id="drop-mini"><b>Перетащи видео сюда</b><br>можно сразу несколько, они встанут в очередь</div>
+      <div class="list" id="list"></div>
+      <div class="lfoot"><span>Сэкономлено за сегодня</span><b id="saved">0 Б</b></div>
+    </aside>
+    <section class="right" id="right"></section>
+  </div>
+  <div class="status">
+    <span id="st-counts"></span>
+    <button class="link" id="st-folder" title="Открыть папку с результатами"></button>
+    <span class="g"><span id="st-gpu"></span><button class="link" id="btn-settings">⚙ Настройки</button></span>
+  </div>
+
+  <div class="ov d" id="ov-drag"><div class="box"><div><h3>Отпусти, чтобы добавить в очередь</h3><p>Видеофайлы или целые папки</p></div></div></div>
+  <div class="ov s" id="ov-settings" hidden>
+    <div class="modal" role="dialog" aria-label="Настройки">
+      <div class="mh"><span>Настройки</span><button class="x" id="set-x" aria-label="Закрыть">✕</button></div>
+      <div class="mb">
+        <div class="row"><div class="l"><b>Папка для сжатых видео</b><span>Сюда сохраняются все результаты</span></div><div class="path" id="set-dir"></div><button class="btn sm" id="set-pick">Выбрать…</button></div>
+        <div class="row"><div class="l"><b>Кодирование на видеокарте</b><span id="set-gpu-note"></span></div><button class="tg" id="set-gpu" role="switch" aria-checked="true"></button></div>
+        <div class="row"><div class="l"><b>Задач одновременно</b><span>Остальные ждут в очереди</span></div>
+          <select id="set-conc"><option>1</option><option>2</option><option>3</option><option>4</option></select></div>
+        <div class="row"><div class="l"><b>Куда девать оригинал</b><span>Удаляется только после проверки результата</span></div>
+          <select id="set-trash"><option value="trash">В корзину</option><option value="permanent">Удалять насовсем</option></select></div>
+        <div class="row"><div class="l"><b>Удалять оригинал по умолчанию</b><span>Галочку можно менять для каждого видео</span></div><button class="tg" id="set-del" role="switch" aria-checked="true"></button></div>
+        <div class="row"><div class="l"><b>Уведомление, когда очередь готова</b></div><button class="tg" id="set-notify" role="switch" aria-checked="true"></button></div>
+      </div>
+      <div class="mf"><button class="btn" id="set-cancel">Отмена</button><button class="btn primary" id="set-ok">Готово</button></div>
+    </div>
+  </div>
+</div>
+
+<template id="tpl-empty">
+  <div class="empty">
+    <div class="empty-in">
+      <div class="big">⬇</div>
+      <h1>Перетащи видео в окно</h1>
+      <p>Можно сразу много файлов или целую папку. Для каждого выберешь качество и обрежешь лишнее, а сжатие пойдёт в фоне.</p>
+      <button class="btn primary big" id="empty-pick">Выбрать файлы…</button>
+    </div>
+  </div>
+</template>
+
+<template id="tpl-editor">
+  <div class="fh"><h1 data-f="name"></h1><span data-f="meta"></span></div>
+  <div class="player" data-f="player">
+    <video data-f="video" preload="metadata"></video>
+    <div class="pmsg" data-f="pmsg" hidden></div>
+    <div class="ctrl">
+      <button class="ic" data-f="toStart" title="К началу фрагмента">⏮</button>
+      <button class="ic play" data-f="play" title="Пуск / пауза (пробел)">▶</button>
+      <button class="ic" data-f="toEnd" title="К концу фрагмента">⏭</button>
+      <span class="t" data-f="time"></span><span class="sp"></span>
+      <select data-f="speed" title="Скорость"><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="1.5">1.5×</option><option value="2">2×</option></select>
+      <button class="ic" data-f="mute" title="Звук">🔊</button>
+    </div>
+  </div>
+  <div class="tl" data-f="tl">
+    <div class="strip" data-f="strip"></div>
+    <div class="dim" data-f="dimL"></div><div class="dim" data-f="dimR"></div>
+    <div class="sel-box" data-f="selBox"></div>
+    <div class="hd l" data-f="hdL" title="Начало"><small data-f="lblL"></small></div>
+    <div class="hd r" data-f="hdR" title="Конец"><small data-f="lblR"></small></div>
+    <div class="ph" data-f="ph"></div>
+  </div>
+  <div class="tools">
+    <button class="btn sm" data-f="setIn">Начало здесь <kbd>I</kbd></button>
+    <button class="btn sm" data-f="setOut">Конец здесь <kbd>O</kbd></button>
+    <div class="tm">с <input class="inp" data-f="inStart" spellcheck="false"> по <input class="inp" data-f="inEnd" spellcheck="false"></div>
+    <div class="res" data-f="res"></div>
+  </div>
+  <div class="qh">Качество результата <span data-f="qnote"></span></div>
+  <div class="qs" data-f="qs"></div>
+  <div class="opts">
+    <label class="chk"><input type="checkbox" data-f="del"><span class="cb">✓</span> Удалить оригинал после сохранения</label>
+    <span class="sp"></span>
+    <span data-f="delBox" class="delbox"><button class="btn danger" data-f="delBtn">🗑 Удалить без сохранения</button></span>
+    <button class="btn primary big" data-f="save">Сохранить и к следующему →</button>
+  </div>
+</template>
+
+<script src="util.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
