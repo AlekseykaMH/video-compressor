@@ -15,6 +15,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      - name: Во вшитом ffmpeg есть кодировщики NVIDIA и x265
+        shell: bash
+        run: |
+          node -e "const f=require('ffmpeg-static');process.stdout.write(require('child_process').execFileSync(f,['-hide_banner','-encoders']).toString())" > encoders.txt
+          grep -E "hevc_nvenc|libx265" encoders.txt
+          grep -q hevc_nvenc encoders.txt && grep -q libx265 encoders.txt
       - name: Тесты
         run: npm test
       - name: Сборка установщика
