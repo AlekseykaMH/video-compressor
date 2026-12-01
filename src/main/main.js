@@ -93,7 +93,7 @@ app.whenReady().then(async () => {
     outputDir: path.join(app.getPath('videos'), 'Сжатые'),
     useGpu: true, concurrency: 2, trashMode: 'trash', deleteByDefault: true, notify: true, quality: 'normal',
     tgEnabled: false, tgToken: '', tgChat: '', tgCaption: '{name}', tgAutostart: true, tgApiBase: '',
-    tgLocalServer: true, tgApiId: '', tgApiHash: '', updAuto: true, updToken: '',
+    tgLocalServer: true, tgApiId: '', tgApiHash: '', updAuto: true,
   });
   fs.rmSync(cacheRoot, { recursive: true, force: true });
 

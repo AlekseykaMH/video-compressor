@@ -568,9 +568,6 @@ function openSettings() {
   $('#tg-apihash').value = s.tgApiHash || '';
   $('#tg-adv').open = !(s.tgApiId && s.tgApiHash) && !!s.tgEnabled;
   toggle($('#upd-auto'), s.updAuto !== false);
-  $('#upd-token').value = s.updToken || '';
-  $('#upd-token').type = 'password';
-  $('#upd-eye').textContent = 'Показать';
   showTgMsg('');
   selectTab('general');
   refreshTg();
@@ -648,7 +645,6 @@ async function applySettings() {
     deleteByDefault: isOn($('#set-del')),
     notify: isOn($('#set-notify')),
     updAuto: isOn($('#upd-auto')),
-    updToken: $('#upd-token').value.trim(),
     ...tgFields(),
   });
   closeSettings();
@@ -879,17 +875,12 @@ $('#um-now').addEventListener('click', updInstall);
 $('#um-later').addEventListener('click', updLater);
 $('#upd-install').addEventListener('click', () => { S.updModal = true; updInstall(); });
 $('#upd-check').addEventListener('click', async () => {
-  S.settings = await api.setSettings({ updToken: $('#upd-token').value.trim(), updAuto: isOn($('#upd-auto')) });
+  S.settings = await api.setSettings({ updAuto: isOn($('#upd-auto')) });
   S.upd = await api.updCheck();
   renderUpd();
 });
 $('#upd-auto').addEventListener('click', () => toggle($('#upd-auto'), !isOn($('#upd-auto'))));
 $('#tg-local').addEventListener('click', () => toggle($('#tg-local'), !isOn($('#tg-local'))));
-$('#upd-eye').addEventListener('click', () => {
-  const show = $('#upd-token').type === 'password';
-  $('#upd-token').type = show ? 'text' : 'password';
-  $('#upd-eye').textContent = show ? 'Скрыть' : 'Показать';
-});
 
 (async function init() {
   S.settings = await api.getSettings();

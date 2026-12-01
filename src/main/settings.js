@@ -4,7 +4,7 @@ const path = require('path');
 
 const KEYS = ['outputDir', 'useGpu', 'concurrency', 'trashMode', 'deleteByDefault', 'notify', 'quality',
   'tgEnabled', 'tgToken', 'tgChat', 'tgCaption', 'tgAutostart', 'tgApiBase',
-  'tgLocalServer', 'tgApiId', 'tgApiHash', 'updAuto', 'updToken'];
+  'tgLocalServer', 'tgApiId', 'tgApiHash', 'updAuto'];
 
 class Settings {
   constructor(file, defaults) {

@@ -2,7 +2,7 @@
 // Обновление программы через релизы GitHub.
 // Проверка: GET /repos/<repo>/releases/latest. Если версия новее, скачиваем Video-Compressor-Setup-*.exe
 // и запускаем его тихо (/S): установщик закроет программу, заменит файлы и сам её откроет.
-// Репозиторий закрытый, поэтому для чтения релизов нужен токен GitHub (Настройки → Обновления).
+// Репозиторий должен быть публичным: релизы читаются без токена.
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
@@ -28,7 +28,7 @@ class Updater extends EventEmitter {
   /**
    * version      — версия запущенной программы
    * repo         — 'владелец/репозиторий' на GitHub
-   * getSettings  — () => настройки (updAuto, updToken)
+   * getSettings  — () => настройки (updAuto)
    * installed    — true, если программа поставлена установщиком (иначе обновляем вручную)
    * apiBase      — адрес API GitHub (в тестах подменяется)
    * tmpDir       — куда скачивать установщик
@@ -60,19 +60,11 @@ class Updater extends EventEmitter {
   _set(patch) { Object.assign(this.s, patch); this.emit('state', this.state()); }
 
   _headers(accept) {
-    const h = { Accept: accept, 'User-Agent': 'video-compressor-updater', 'X-GitHub-Api-Version': '2022-11-28' };
-    const token = String(this.getSettings().updToken || '').trim();
-    if (token) {
-      if (!/^[\x21-\x7e]+$/.test(token)) throw new Error('В токене GitHub лишние символы. Скопируй его заново, целиком');
-      h.Authorization = `Bearer ${token}`;
-    }
-    return h;
+    return { Accept: accept, 'User-Agent': 'video-compressor-updater', 'X-GitHub-Api-Version': '2022-11-28' };
   }
 
   _explain(status) {
-    const hasToken = !!String(this.getSettings().updToken || '').trim();
-    if (status === 401) return 'GitHub не принял токен. Создай новый токен и вставь его в настройках';
-    if (status === 404) return hasToken ? 'Релиз не найден. У токена должен быть доступ на чтение к репозиторию (Contents: Read-only)' : 'Релизы не видны без токена: репозиторий закрытый. Вставь токен GitHub в настройках обновлений';
+    if (status === 404) return 'Релиз не найден. Проверь, что репозиторий публичный и в нём есть опубликованный релиз';
     if (status === 403 || status === 429) return 'GitHub временно отказал (лимит запросов). Попробуй позже';
     return `GitHub ответил ошибкой ${status}`;
   }

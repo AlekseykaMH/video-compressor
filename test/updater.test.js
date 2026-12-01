@@ -10,7 +10,7 @@ const { mockGithub, INSTALLER } = require('./helpers/mock-github');
 
 function make(m, over = {}, settings = {}) {
   const launched = [];
-  const s = Object.assign({ updAuto: true, updToken: 'ghp_ok' }, settings);
+  const s = Object.assign({ updAuto: true }, settings);
   const u = new Updater(Object.assign({
     version: '1.1.0', repo: 'o/r', apiBase: m.url, getSettings: () => s, installed: true,
     tmpDir: fs.mkdtempSync(path.join(os.tmpdir(), 'vc-upd-')), launch: (f) => launched.push(f),
@@ -26,17 +26,14 @@ test('сравнение версий', () => {
   assert.equal(compareVersions('2.0.0-beta', '1.9.9'), 1);
 });
 
-test('проверка: без токена закрытый репозиторий объясняет, что делать', async () => {
-  const m = await mockGithub();
-  const { u } = make(m, {}, { updToken: '' });
-  const st = await u.check();
+test('проверка: репозиторий недоступен (закрытый) или нет связи — понятная ошибка', async () => {
+  const m = await mockGithub({ private: true });
+  const st = await make(m).u.check();
   assert.equal(st.phase, 'error');
-  assert.match(st.error, /закрытый.*токен/i);
-  const bad = make(m, {}, { updToken: 'ghp_wrong' });
-  assert.match((await bad.u.check()).error, /не принял токен/);
-  const junk = make(m, {}, { updToken: 'токен с кириллицей' });
-  assert.match((await junk.u.check()).error, /лишние символы/);
+  assert.match(st.error, /публичный/);
   m.server.closeAllConnections(); m.server.close();
+  const down = make({ url: 'http://127.0.0.1:1' });
+  assert.match((await down.u.check()).error, /Нет связи/);
 });
 
 test('проверка: новая версия найдена, окно показывается один раз на версию', async () => {
@@ -49,7 +46,7 @@ test('проверка: новая версия найдена, окно пок�
   assert.equal(st.latest, '1.2.0');
   assert.equal(st.current, '1.1.0');
   assert.deepEqual(popups, ['1.2.0']);
-  assert.equal(m.hits[0].auth, 'Bearer ghp_ok');
+  assert.equal(m.hits[0].auth, undefined, 'токен не нужен');
   await u.check({ background: true });
   assert.deepEqual(popups, ['1.2.0'], 'повторно не беспокоим');
   // ручная проверка окна не вызывает
@@ -101,7 +98,7 @@ test('установка: скачивает установщик, сверяе�
   assert.equal(quits.length, 1);
   assert.ok(events.includes('downloading') && events.includes('ready'));
   const dl = m.hits.find((h) => h.url.endsWith('/assets/2'));
-  assert.equal(dl.auth, 'Bearer ghp_ok');
+  assert.equal(dl.auth, undefined);
   m.server.closeAllConnections(); m.server.close();
 });
 

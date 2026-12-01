@@ -3,14 +3,12 @@ const http = require('http');
 
 const INSTALLER = Buffer.alloc(300 * 1024, 9);
 
-// Имитация GitHub: /repos/o/r/releases/latest и скачивание файла. Репозиторий «закрытый»: нужен токен.
-function mockGithub({ latest = '1.2.0', needToken = true, token = 'ghp_ok', withAsset = true, cut = false, slowMs = 0 } = {}) {
+// Имитация GitHub: /repos/o/r/releases/latest и скачивание файла. Репозиторий публичный: токен не нужен.
+function mockGithub({ latest = '1.2.0', private: isPrivate = false, withAsset = true, cut = false, slowMs = 0 } = {}) {
   const m = { hits: [], latest, server: null, url: '' };
   m.server = http.createServer((req, res) => {
     m.hits.push({ url: req.url, auth: req.headers.authorization, accept: req.headers.accept });
-    const authed = req.headers.authorization === `Bearer ${token}`;
-    if (needToken && !req.headers.authorization) { res.writeHead(404); return res.end('{}'); }
-    if (needToken && !authed) { res.writeHead(401); return res.end('{}'); }
+    if (isPrivate) { res.writeHead(404); return res.end('{}'); } // закрытый репозиторий без токена выглядит как 404
     if (req.url === '/repos/o/r/releases/latest') {
       res.writeHead(200, { 'content-type': 'application/json' });
       return res.end(JSON.stringify({ tag_name: `v${m.latest}`, html_url: 'https://example.test/release', assets: withAsset ? [

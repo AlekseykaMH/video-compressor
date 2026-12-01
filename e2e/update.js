@@ -14,7 +14,7 @@ fs.mkdirSync(shots, { recursive: true });
 
 async function launch(name, m, env, settings = {}) {
   const ud = path.join(tmp, `ud-${name}`); fs.mkdirSync(ud);
-  fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify(Object.assign({ outputDir: path.join(tmp, 'out'), tgEnabled: false, updAuto: true, updToken: 'ghp_ok' }, settings)));
+  fs.writeFileSync(path.join(ud, 'settings.json'), JSON.stringify(Object.assign({ outputDir: path.join(tmp, 'out'), tgEnabled: false, updAuto: true }, settings)));
   const fake = path.join(tmp, `launched-${name}.txt`);
   const app = await electron.launch({
     executablePath: require('electron'), args: ['.', '--no-sandbox', `--user-data-dir=${ud}`], cwd: path.join(__dirname, '..'),
@@ -40,7 +40,6 @@ async function launch(name, m, env, settings = {}) {
   await r.page.click('#btn-settings');
   await r.page.click('.tab[data-tab=upd]');
   await r.page.waitForFunction(() => /Доступна версия 1\.2\.0/.test(document.querySelector('#upd-state').textContent));
-  assert.equal(await r.page.inputValue('#upd-token'), 'ghp_ok');
   await r.page.screenshot({ path: path.join(shots, 'upd-2-settings.png') });
   await r.page.click('#upd-check');
   await r.page.waitForFunction(() => /Доступна версия/.test(document.querySelector('#upd-state').textContent));
