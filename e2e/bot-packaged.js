@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 const assert = require('assert');
 const { mockTelegram } = require('../test/helpers/mock-telegram');
 
-const exe = process.argv[2] || require('electron');
+const exe = path.resolve(process.argv[2] || require('electron'));
 assert.ok(fs.existsSync(exe), 'не найден ' + exe);
 
 (async () => {
