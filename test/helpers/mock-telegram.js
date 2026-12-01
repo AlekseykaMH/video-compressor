@@ -2,7 +2,7 @@
 const http = require('http');
 
 // Имитация Telegram Bot API для тестов. Токен GOOD:TOKEN считается верным.
-function mockTelegram() {
+function mockTelegram({ port = 0 } = {}) {
   const m = { calls: [], mode: {}, server: null, url: '' };
   m.server = http.createServer((req, res) => {
     const chunks = [];
@@ -17,6 +17,7 @@ function mockTelegram() {
       if (token !== 'GOOD:TOKEN') return reply(401, { ok: false, description: 'Unauthorized' });
       const forced = m.mode[method] && m.mode[method].shift();
       if (forced) return reply(forced.status, forced.body);
+      if (method === 'logOut') return reply(200, { ok: true, result: true });
       if (method === 'getMe') return reply(200, { ok: true, result: { id: 777, username: 'my_test_bot', first_name: 'Test' } });
       if (method === 'getChat') {
         if (m.mode.chatMissing) return reply(400, { ok: false, description: 'Bad Request: chat not found' });
@@ -27,7 +28,7 @@ function mockTelegram() {
       return reply(404, { ok: false, description: 'Not Found' });
     });
   });
-  return new Promise((resolve) => m.server.listen(0, '127.0.0.1', () => { m.url = `http://127.0.0.1:${m.server.address().port}`; resolve(m); }));
+  return new Promise((resolve) => m.server.listen(port, '127.0.0.1', () => { m.url = `http://127.0.0.1:${m.server.address().port}`; resolve(m); }));
 }
 
 

@@ -201,3 +201,13 @@ kbd{background:#33353c;border-radius:3px;padding:0 5px;font:11px "Segoe UI";colo
 #st-tg{color:var(--mute)}#st-tg.on{color:var(--ok)}#st-tg.warn{color:var(--warn)}
 .card .tgline{font-size:12.5px;line-height:1.5}
 .card .tgline.ok{color:var(--ok)}.card .tgline.bad{color:var(--bad)}.card .tgline.wait{color:var(--mute)}
+
+/* обновления и локальный сервер */
+.modal.narrow{width:460px}
+.umtext{line-height:1.6;padding:12px 0 6px;user-select:text}
+.pbar{height:8px;border-radius:4px;background:#141518;overflow:hidden;margin:8px 0 12px}
+.pbar i{display:block;height:100%;width:0;background:var(--accent);transition:width .25s}
+.hint2{color:var(--mute);font-size:12px;line-height:1.5;margin:8px 0 10px}
+.adv ol.mini{padding-left:20px;margin:8px 0;display:flex;flex-direction:column;gap:4px;line-height:1.5;color:var(--mute);font-size:12px}
+.adv ol.mini b{color:var(--fg);font-weight:500}
+.adv .row{margin-top:6px}

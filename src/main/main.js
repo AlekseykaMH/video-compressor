@@ -6,6 +6,7 @@ const ffmpeg = require('./ffmpeg');
 const { JobQueue } = require('./queue');
 const { Settings } = require('./settings');
 const { TelegramManager } = require('./telegram');
+const { Updater } = require('./updater');
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.wmv', '.flv', '.mts', '.m2ts', '.ts', '.3gp', '.mpg', '.mpeg', '.mxf', '.ogv']);
 const isVideo = (p) => VIDEO_EXT.has(path.extname(p).toLowerCase());
@@ -14,7 +15,8 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 nativeTheme.themeSource = 'dark';
 
 let win = null;
-let settings; let queue; let tg;
+let settings; let queue; let tg; let updater;
+let updating = false; // идёт установка обновления: окно закрываем без вопросов
 const cacheRoot = path.join(app.getPath('temp'), 'video-compressor-cache');
 const send = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
 
@@ -55,6 +57,7 @@ function createWindow() {
   win = new BrowserWindow({
     width: 1280, height: 820, minWidth: 1020, minHeight: 700,
     backgroundColor: '#1b1c1f', title: 'Video Compressor', autoHideMenuBar: true,
+    icon: path.join(__dirname, '..', '..', 'build', 'icon.png'),
     webPreferences: { preload: path.join(__dirname, '..', 'preload.js'), contextIsolation: true, sandbox: true },
   });
   Menu.setApplicationMenu(null);
@@ -64,6 +67,7 @@ function createWindow() {
     if (files.length) send('files:open', files);
   });
   win.on('close', (e) => {
+    if (updating) return;
     const sending = tg && tg.status().running && tg.status().pending > 0;
     if (!queue.isBusy() && !sending) return;
     const choice = dialog.showMessageBoxSync(win, {
@@ -89,6 +93,7 @@ app.whenReady().then(async () => {
     outputDir: path.join(app.getPath('videos'), 'Сжатые'),
     useGpu: true, concurrency: 2, trashMode: 'trash', deleteByDefault: true, notify: true, quality: 'normal',
     tgEnabled: false, tgToken: '', tgChat: '', tgCaption: '{name}', tgAutostart: true, tgApiBase: '',
+    tgLocalServer: true, tgApiId: '', tgApiHash: '', updAuto: true, updToken: '',
   });
   fs.rmSync(cacheRoot, { recursive: true, force: true });
 
@@ -100,11 +105,44 @@ app.whenReady().then(async () => {
     roots: [appRoot, app.getPath('userData')],
     botSource: path.join(__dirname, '..', 'bot', 'bot.js'),
     execPath: process.execPath,
+    // локальный сервер Bot API (telegram-bot-api) вшит в программу: resources/telegram-bot-api
+    serverExe: process.env.VC_BOT_API_EXE || path.join(app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', '..', 'vendor'), 'telegram-bot-api', process.platform === 'win32' ? 'telegram-bot-api.exe' : 'telegram-bot-api'),
   });
   tg.on('job', (p) => send('tg:job', p));
   tg.on('status', (s) => send('tg:status', s));
   setInterval(() => tg.poll(), 2500);
   if (settings.get().tgEnabled) { try { tg.applySettings(); } catch (_) { /* покажем в настройках */ } }
+
+  // Обновления: проверка при запуске и каждые 5 минут. Автоустановка возможна, только если программу поставил установщик.
+  const installed = process.platform === 'win32' && app.isPackaged && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall Video Compressor.exe'));
+  updater = new Updater({
+    version: app.getVersion(),
+    repo: process.env.VC_UPDATE_REPO || 'AlekseykaMH/video-compressor',
+    apiBase: process.env.VC_UPDATE_API || 'https://api.github.com',
+    getSettings: () => settings.get(),
+    installed: installed || process.env.VC_UPDATE_FORCE_INSTALLED === '1',
+    tmpDir: process.env.VC_UPDATE_TMP,
+    intervalMs: Number(process.env.VC_UPDATE_INTERVAL_MS) || undefined,
+    startupDelayMs: process.env.VC_UPDATE_DELAY_MS ? Number(process.env.VC_UPDATE_DELAY_MS) : undefined,
+    launch: process.env.VC_UPDATE_FAKE_LAUNCH ? (f) => fs.writeFileSync(process.env.VC_UPDATE_FAKE_LAUNCH, f) : undefined,
+    prepare: async () => {
+      if (queue.isBusy()) {
+        const r = await dialog.showMessageBox(win, {
+          type: 'question', buttons: ['Подождать', 'Обновить и прервать'], defaultId: 0, cancelId: 0, title: 'Идёт сжатие',
+          message: 'Сейчас идёт сжатие видео.', detail: 'Если обновиться сейчас, текущие видео не будут досжаты (оригиналы останутся на месте). Можно подождать и обновиться позже.',
+        });
+        if (r.response === 0) return false;
+        queue.cancelAll();
+      }
+      updating = true;
+      tg.stop(); // бот и его сервер держат файлы программы, установщику нужно их освободить
+      return true;
+    },
+  });
+  updater.on('state', (st) => send('upd:state', st));
+  updater.on('popup', (st) => send('upd:popup', st));
+  updater.on('quit', () => setTimeout(() => app.quit(), 300));
+  updater.start();
 
   const nvencPromise = ffmpeg.detectNvenc().then((ok) => { queue.setNvenc(ok); return ok; });
 
@@ -153,7 +191,16 @@ app.whenReady().then(async () => {
   ipcMain.handle('tg:stop', () => tg.stop());
   ipcMain.handle('tg:retry', () => { try { return tg.retryFailed(); } catch (_) { return 0; } });
   ipcMain.handle('tg:openFolder', async () => { try { return await shell.openPath(tg.ensureFiles()); } catch (err) { return err.message; } });
-  ipcMain.handle('tg:test', (_e, cfg) => require('../bot/bot.js').checkConnection({ token: cfg.token, chat: cfg.chat, apiBase: cfg.apiBase }, { sendTest: true }));
+  ipcMain.handle('tg:test', (_e, cfg) => tg.testConnection(cfg));
+  ipcMain.handle('upd:state', () => ({ ...updater.state(), version: app.getVersion() }));
+  ipcMain.handle('upd:check', () => updater.check());
+  ipcMain.handle('upd:install', async () => {
+    const r = await updater.install();
+    if (r.manual && r.url) shell.openExternal(r.url);
+    return r;
+  });
+  ipcMain.handle('upd:cancel', () => updater.cancel());
+  ipcMain.handle('upd:dismiss', () => updater.dismiss());
   ipcMain.handle('stats:get', () => settings.getStats());
   ipcMain.handle('system:info', async () => ({ nvenc: await nvencPromise, counts: queue.counts() }));
   ipcMain.handle('dialog:folder', async () => {
