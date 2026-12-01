@@ -98,13 +98,18 @@ jobs:
             dist/*.exe
             dist/*.zip
           if-no-files-found: error
-      - name: Прикрепить установщик к релизу (для меток вида v1.0.0)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Выпустить релиз (метка vX.Y.Z или коммит со словом [release] в сообщении)
+        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --title "Video Compressor $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/*.zip --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Video Compressor $TAG" --notes-file RELEASE_NOTES.md
+          fi
+          gh release upload "$TAG" dist/*.exe dist/*.zip --clobber
