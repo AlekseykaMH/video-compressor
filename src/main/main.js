@@ -5,6 +5,7 @@ const path = require('path');
 const ffmpeg = require('./ffmpeg');
 const { JobQueue } = require('./queue');
 const { Settings } = require('./settings');
+const { TelegramManager } = require('./telegram');
 
 const VIDEO_EXT = new Set(['.mp4', '.mov', '.mkv', '.avi', '.webm', '.m4v', '.wmv', '.flv', '.mts', '.m2ts', '.ts', '.3gp', '.mpg', '.mpeg', '.mxf', '.ogv']);
 const isVideo = (p) => VIDEO_EXT.has(path.extname(p).toLowerCase());
@@ -13,7 +14,7 @@ if (!app.requestSingleInstanceLock()) { app.quit(); process.exit(0); }
 nativeTheme.themeSource = 'dark';
 
 let win = null;
-let settings; let queue;
+let settings; let queue; let tg;
 const cacheRoot = path.join(app.getPath('temp'), 'video-compressor-cache');
 const send = (ch, payload) => { if (win && !win.isDestroyed()) win.webContents.send(ch, payload); };
 
@@ -63,11 +64,13 @@ function createWindow() {
     if (files.length) send('files:open', files);
   });
   win.on('close', (e) => {
-    if (!queue.isBusy()) return;
+    const sending = tg && tg.status().running && tg.status().pending > 0;
+    if (!queue.isBusy() && !sending) return;
     const choice = dialog.showMessageBoxSync(win, {
       type: 'question', buttons: ['Продолжить работу', 'Закрыть и прервать'], defaultId: 0, cancelId: 0,
-      title: 'Идёт сжатие', message: 'Сжатие ещё не закончено.',
-      detail: 'Если закрыть программу, текущие видео не будут досжаты. Оригиналы останутся на месте.',
+      title: queue.isBusy() ? 'Идёт сжатие' : 'Идёт отправка в Telegram',
+      message: queue.isBusy() ? 'Сжатие ещё не закончено.' : 'Видео ещё отправляются в Telegram.',
+      detail: queue.isBusy() ? 'Если закрыть программу, текущие видео не будут досжаты. Оригиналы останутся на месте.' : 'Если закрыть программу, отправка прервётся и продолжится при следующем запуске бота.',
     });
     if (choice === 0) e.preventDefault();
     else queue.cancelAll();
@@ -85,10 +88,24 @@ app.whenReady().then(async () => {
   settings = new Settings(path.join(app.getPath('userData'), 'settings.json'), {
     outputDir: path.join(app.getPath('videos'), 'Сжатые'),
     useGpu: true, concurrency: 2, trashMode: 'trash', deleteByDefault: true, notify: true, quality: 'normal',
+    tgEnabled: false, tgToken: '', tgChat: '', tgCaption: '{name}', tgAutostart: true, tgApiBase: '',
   });
   fs.rmSync(cacheRoot, { recursive: true, force: true });
 
   queue = new JobQueue({ ffmpeg, getSettings: () => settings.get(), removeFile });
+  // Telegram-бот живёт в папке telegram-bot рядом с программой (если туда нельзя писать, то в папке данных)
+  const appRoot = process.env.VC_BOT_ROOT || (app.isPackaged ? path.dirname(process.execPath) : path.join(__dirname, '..', '..'));
+  tg = new TelegramManager({
+    getSettings: () => settings.get(),
+    roots: [appRoot, app.getPath('userData')],
+    botSource: path.join(__dirname, '..', 'bot', 'bot.js'),
+    execPath: process.execPath,
+  });
+  tg.on('job', (p) => send('tg:job', p));
+  tg.on('status', (s) => send('tg:status', s));
+  setInterval(() => tg.poll(), 2500);
+  if (settings.get().tgEnabled) { try { tg.applySettings(); } catch (_) { /* покажем в настройках */ } }
+
   const nvencPromise = ffmpeg.detectNvenc().then((ok) => { queue.setNvenc(ok); return ok; });
 
   let finished = 0; // сколько заданий завершено с прошлого простоя очереди
@@ -97,6 +114,16 @@ app.whenReady().then(async () => {
     if (e && u.percent !== undefined) e.percent = u.percent;
     send('job:update', u);
     if (u.state === 'done') finished++;
+    if (u.state === 'done' && u.outPath) {
+      const s = settings.get();
+      const job = e && e.job;
+      if (s.tgEnabled && job && job.sendTelegram !== false) {
+        if (!s.tgToken || !s.tgChat) send('tg:job', { id: u.id, state: 'failed', error: 'Не заполнены токен бота и канал (Настройки → Telegram-бот)' });
+        else {
+          try { tg.enqueue({ jobId: u.id, file: u.outPath, info: u.outInfo }); } catch (err) { send('tg:job', { id: u.id, state: 'failed', error: err.message }); }
+        }
+      }
+    }
     if (u.state === 'done' && u.saved > 0) {
       send('stats', settings.addSaved(u.saved));
     }
@@ -116,7 +143,17 @@ app.whenReady().then(async () => {
   });
 
   ipcMain.handle('settings:get', () => settings.get());
-  ipcMain.handle('settings:set', (_e, patch) => settings.set(patch));
+  ipcMain.handle('settings:set', (_e, patch) => {
+    const s = settings.set(patch);
+    try { tg.applySettings(); } catch (_) { /* ошибка покажется кнопками во вкладке Telegram */ }
+    return s;
+  });
+  ipcMain.handle('tg:status', () => tg.status());
+  ipcMain.handle('tg:start', () => { try { return { ok: true, status: tg.start() }; } catch (err) { return { ok: false, error: err.message }; } });
+  ipcMain.handle('tg:stop', () => tg.stop());
+  ipcMain.handle('tg:retry', () => { try { return tg.retryFailed(); } catch (_) { return 0; } });
+  ipcMain.handle('tg:openFolder', async () => { try { return await shell.openPath(tg.ensureFiles()); } catch (err) { return err.message; } });
+  ipcMain.handle('tg:test', (_e, cfg) => require('../bot/bot.js').checkConnection({ token: cfg.token, chat: cfg.chat, apiBase: cfg.apiBase }, { sendTest: true }));
   ipcMain.handle('stats:get', () => settings.getStats());
   ipcMain.handle('system:info', async () => ({ nvenc: await nvencPromise, counts: queue.counts() }));
   ipcMain.handle('dialog:folder', async () => {
@@ -184,6 +221,8 @@ app.whenReady().then(async () => {
 
   createWindow();
 });
+
+app.on('before-quit', () => { if (tg) tg.shutdown(); });
 
 app.on('window-all-closed', () => {
   fs.rmSync(cacheRoot, { recursive: true, force: true });

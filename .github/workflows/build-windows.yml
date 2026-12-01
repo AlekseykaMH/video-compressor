@@ -25,6 +25,8 @@ jobs:
         run: npm test
       - name: Сборка установщика
         run: npm run dist
+      - name: Бот запускается из собранной программы
+        run: node e2e/bot-packaged.js "dist/win-unpacked/Video Compressor.exe"
       - uses: actions/upload-artifact@v4
         with:
           name: Video-Compressor-Windows

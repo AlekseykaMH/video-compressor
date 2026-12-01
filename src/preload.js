@@ -2,7 +2,7 @@
 const { contextBridge, ipcRenderer, webUtils } = require('electron');
 
 const invoke = (ch) => (...a) => ipcRenderer.invoke(ch, ...a);
-const EVENTS = new Set(['job:update', 'stats', 'counts', 'proxy:progress', 'files:open']);
+const EVENTS = new Set(['job:update', 'stats', 'counts', 'proxy:progress', 'files:open', 'tg:status', 'tg:job']);
 
 contextBridge.exposeInMainWorld('api', {
   getSettings: invoke('settings:get'),
@@ -23,6 +23,12 @@ contextBridge.exposeInMainWorld('api', {
   removeFile: invoke('file:remove'),
   showInFolder: invoke('shell:show'),
   openFolder: invoke('shell:openFolder'),
+  tgStatus: invoke('tg:status'),
+  tgStart: invoke('tg:start'),
+  tgStop: invoke('tg:stop'),
+  tgTest: invoke('tg:test'),
+  tgOpenFolder: invoke('tg:openFolder'),
+  tgRetry: invoke('tg:retry'),
   pathForFile: (f) => webUtils.getPathForFile(f),
   on: (ch, cb) => { if (EVENTS.has(ch)) ipcRenderer.on(ch, (_e, payload) => cb(payload)); },
 });

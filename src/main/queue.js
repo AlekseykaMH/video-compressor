@@ -163,6 +163,7 @@ class JobQueue extends EventEmitter {
       e.state = 'done';
       this._emit(job.id, {
         state: 'done', percent: 100, outPath: out, inSize, outSize,
+        outInfo: { width: outInfo.width, height: outInfo.height, duration: outInfo.duration, size: outSize },
         saved: originalDeleted ? Math.max(0, inSize - outSize) : 0, originalDeleted,
         trashMode: settings.trashMode, note: [note, delError].filter(Boolean).join('. '),
       });

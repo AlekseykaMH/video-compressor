@@ -113,6 +113,7 @@ function updateListEl(item) {
     case 'done': {
       if (item.result && item.result.kept) txt = 'Без изменений';
       else { const s = savingPct(item); txt = s > 0 ? `Готово −${s}%` : 'Готово'; }
+      if (item.tg && item.tg.state === 'sent') txt += ' · ✈';
       pill.classList.add('ok');
       break;
     }
@@ -249,6 +250,13 @@ function buildCard(item, right) {
     if (r.outPath) card.append(note(`Сохранено: ${r.outPath}`));
     if (!r.kept) card.append(note(r.originalDeleted ? (r.trashMode === 'permanent' ? 'Оригинал удалён.' : 'Оригинал перемещён в корзину.') : 'Оригинал не тронут.'));
     if (r.note) card.append(note(r.note));
+    if (item.tg) {
+      const t = item.tg;
+      const text = t.state === 'sent' ? '✈ Отправлено в Telegram'
+        : t.state === 'failed' ? `✈ Не отправлено в Telegram: ${t.error}`
+          : `✈ Отправляется в Telegram…${t.error ? ' (' + t.error + ')' : ''}`;
+      card.append(note(text, `tgline ${t.state === 'sent' ? 'ok' : t.state === 'failed' ? 'bad' : 'wait'}`));
+    }
     if (r.outPath) btns.append(mk('Показать в папке', 'primary', () => api.showInFolder(r.outPath)));
     btns.append(mk('Убрать из списка', '', () => removeItem(item.id)));
     card.append(btns);
@@ -302,6 +310,10 @@ function buildEditor(item, right) {
     f.qs.appendChild(b);
   });
 
+  if (item.sendTelegram === undefined) item.sendTelegram = true;
+  f.tgBox.hidden = !S.settings.tgEnabled;
+  f.tgChk.checked = item.sendTelegram;
+  f.tgChk.addEventListener('change', () => { item.sendTelegram = f.tgChk.checked; });
   f.del.checked = item.deleteOriginal;
   f.del.addEventListener('change', () => { item.deleteOriginal = f.del.checked; });
 
@@ -498,7 +510,7 @@ function buildEditor(item, right) {
   f.save.addEventListener('click', () => {
     const job = {
       id: item.id, path: item.path, start: item.start, end: item.end, duration: E.dur,
-      quality: item.quality, deleteOriginal: item.deleteOriginal, info: Object.assign({}, info),
+      quality: item.quality, deleteOriginal: item.deleteOriginal, sendTelegram: item.sendTelegram !== false, info: Object.assign({}, info),
     };
     item.job = job;
     item.state = 'queued';
@@ -534,10 +546,75 @@ function openSettings() {
   $('#set-trash').value = s.trashMode;
   toggle($('#set-del'), s.deleteByDefault);
   toggle($('#set-notify'), s.notify);
+  setTgEnabledUi(!!s.tgEnabled);
+  $('#tg-token').value = s.tgToken || '';
+  $('#tg-token').type = 'password';
+  $('#tg-eye').textContent = 'Показать';
+  $('#tg-chat').value = s.tgChat || '';
+  $('#tg-caption').value = s.tgCaption || '{name}';
+  toggle($('#tg-auto'), s.tgAutostart !== false);
+  $('#tg-api').value = s.tgApiBase || '';
+  showTgMsg('');
+  selectTab('general');
+  refreshTg();
   $('#ov-settings').hidden = false;
   $('#set-ok').focus();
 }
 function closeSettings() { $('#ov-settings').hidden = true; }
+
+// ---------- Telegram ----------
+function tgFields() {
+  return {
+    tgEnabled: isOn($('#tg-enabled')), tgToken: $('#tg-token').value.trim(), tgChat: $('#tg-chat').value.trim(),
+    tgCaption: $('#tg-caption').value || '{name}', tgAutostart: isOn($('#tg-auto')), tgApiBase: $('#tg-api').value.trim(),
+  };
+}
+function showTgMsg(text, kind) {
+  const m = $('#tg-msg');
+  m.hidden = !text;
+  m.textContent = text || '';
+  m.className = `tgmsg ${kind || ''}`;
+}
+function setTgEnabledUi(on) { toggle($('#tg-enabled'), on); $('#tg-fields').classList.toggle('off', !on); }
+async function refreshTg() { S.tg = await api.tgStatus(); renderTg(); renderStatus(); }
+
+function renderTg() {
+  const t = S.tg;
+  if (!t) return;
+  let cls = '';
+  let txt;
+  if (t.running) {
+    if (t.state === 'error') { cls = 'warn'; txt = `Бот работает, но не может отправить: ${t.error || 'ошибка'}`; }
+    else { cls = 'on'; txt = ['Бот работает', t.username, t.pending ? `в очереди: ${t.pending}` : null, `отправлено: ${t.sent}`].filter(Boolean).join(' · '); }
+  } else {
+    txt = `Бот остановлен${t.startError ? ` · ${t.startError}` : ''}`;
+    if (t.startError) cls = 'warn';
+  }
+  $('#tg-dot').className = `dot ${cls}`;
+  $('#tg-state').textContent = txt;
+  $('#tg-start').textContent = t.running ? 'Остановить бота' : 'Запустить бота';
+  $('#tg-start').classList.toggle('primary', !t.running);
+  const r = $('#tg-retry');
+  r.hidden = !t.failed;
+  r.textContent = `Повторить неотправленные (${t.failed})`;
+  $('#tg-dir').textContent = t.dir ? `Бот создан в папке: ${t.dir}` : 'Папка бота (telegram-bot) появится рядом с программой, когда включишь отправку и нажмёшь «Готово».';
+}
+
+function renderTgBar() {
+  const sb = $('#st-tg');
+  const t = S.tg;
+  if (!S.settings || !S.settings.tgEnabled || !t) { sb.textContent = ''; sb.className = ''; return; }
+  if (t.running) {
+    sb.className = t.state === 'error' ? 'warn' : 'on';
+    sb.textContent = t.state === 'error' ? '✈ Бот: ошибка отправки' : `✈ Бот работает${t.pending ? ` · в очереди: ${t.pending}` : ''}`;
+  } else { sb.className = ''; sb.textContent = '✈ Бот остановлен'; }
+}
+
+function selectTab(name) {
+  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
+  document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
+  if (name === 'tg') refreshTg();
+}
 
 async function applySettings() {
   S.settings = await api.setSettings({
@@ -547,8 +624,11 @@ async function applySettings() {
     trashMode: $('#set-trash').value,
     deleteByDefault: isOn($('#set-del')),
     notify: isOn($('#set-notify')),
+    ...tgFields(),
   });
   closeSettings();
+  if (ed) ed.f.tgBox.hidden = !S.settings.tgEnabled;
+  refreshTg();
   renderStatus();
   if (ed) ed.f.qnote.textContent = S.nvenc && S.settings.useGpu ? 'видеокарта NVIDIA · H.265 (NVENC)' : 'процессор · H.265';
 }
@@ -564,6 +644,7 @@ function renderStatus() {
   else if (S.nvenc) { g.className = ''; g.textContent = 'Кодирование на процессоре'; }
   else { g.className = 'off'; g.textContent = 'Видеокарта NVIDIA не найдена, кодирование на процессоре'; }
   $('#saved').textContent = fmtSize(S.saved);
+  renderTgBar();
 }
 
 async function pickFiles() {
@@ -593,6 +674,14 @@ api.on('counts', (c) => { S.counts = c; renderStatus(); });
 api.on('stats', (s) => { S.saved = s.saved; renderStatus(); });
 api.on('proxy:progress', ({ id, percent }) => { if (ed && ed.item.id === id) ed.proxyProgress(percent); });
 api.on('files:open', (paths) => addPaths(paths));
+api.on('tg:status', (t) => { S.tg = t; renderTg(); renderStatus(); });
+api.on('tg:job', (p) => {
+  const it = byId(p.id);
+  if (!it) return;
+  it.tg = p;
+  updateListEl(it);
+  if (it.state === 'done' && S.selId === it.id) renderRight();
+});
 
 // перетаскивание файлов в окно
 const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -643,6 +732,52 @@ $('#set-pick').addEventListener('click', async () => {
   const d = await api.pickFolder();
   if (d) { $('#set-dir').textContent = d; $('#set-dir').title = d; $('#set-dir').dataset.value = d; }
 });
+document.querySelectorAll('.tab').forEach((b) => b.addEventListener('click', () => selectTab(b.dataset.tab)));
+$('#tg-enabled').addEventListener('click', () => setTgEnabledUi(!isOn($('#tg-enabled'))));
+$('#tg-auto').addEventListener('click', () => toggle($('#tg-auto'), !isOn($('#tg-auto'))));
+$('#tg-eye').addEventListener('click', () => {
+  const show = $('#tg-token').type === 'password';
+  $('#tg-token').type = show ? 'text' : 'password';
+  $('#tg-eye').textContent = show ? 'Скрыть' : 'Показать';
+});
+$('#tg-test').addEventListener('click', async () => {
+  const f = tgFields();
+  const btn = $('#tg-test');
+  btn.disabled = true;
+  showTgMsg('Проверяю подключение…');
+  const r = await api.tgTest({ token: f.tgToken, chat: f.tgChat, apiBase: f.tgApiBase });
+  btn.disabled = false;
+  if (r.ok) showTgMsg(`Всё в порядке: бот ${r.botName}, канал «${r.chatTitle}». В канал отправлено тестовое сообщение.`, 'ok');
+  else showTgMsg(r.error, 'bad');
+});
+$('#tg-start').addEventListener('click', async () => {
+  const btn = $('#tg-start');
+  btn.disabled = true;
+  try {
+    if (S.tg && S.tg.running) { await api.tgStop(); showTgMsg('Бот остановлен. Видео будут ждать в очереди до следующего запуска.', ''); }
+    else {
+      setTgEnabledUi(true);
+      S.settings = await api.setSettings({ ...tgFields(), tgEnabled: true });
+      const r = await api.tgStart();
+      if (!r.ok) showTgMsg(`Не удалось запустить бота: ${r.error}`, 'bad');
+      else showTgMsg('Запускаю бота…', '');
+      setTimeout(refreshTg, 1500);
+    }
+    await refreshTg();
+  } finally { btn.disabled = false; }
+});
+$('#tg-folder').addEventListener('click', async () => {
+  S.settings = await api.setSettings(tgFields());
+  const err = await api.tgOpenFolder();
+  if (err) showTgMsg(`Не удалось открыть папку: ${err}`, 'bad');
+  refreshTg();
+});
+$('#tg-retry').addEventListener('click', async () => {
+  const n = await api.tgRetry();
+  showTgMsg(n ? `Отправляю заново: ${n}` : 'Нечего повторять', n ? 'ok' : '');
+  refreshTg();
+});
+
 ['#set-gpu', '#set-del', '#set-notify'].forEach((sel) => $(sel).addEventListener('click', () => toggle($(sel), !isOn($(sel)))));
 $('#ov-settings').addEventListener('mousedown', (e) => { if (e.target === $('#ov-settings')) closeSettings(); });
 
@@ -652,6 +787,7 @@ $('#ov-settings').addEventListener('mousedown', (e) => { if (e.target === $('#ov
   S.nvenc = sys.nvenc;
   S.counts = sys.counts;
   S.saved = (await api.getStats()).saved;
+  S.tg = await api.tgStatus();
   renderList();
   renderRight();
   renderStatus();

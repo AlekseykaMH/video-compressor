@@ -2,7 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 
-const KEYS = ['outputDir', 'useGpu', 'concurrency', 'trashMode', 'deleteByDefault', 'notify', 'quality'];
+const KEYS = ['outputDir', 'useGpu', 'concurrency', 'trashMode', 'deleteByDefault', 'notify', 'quality',
+  'tgEnabled', 'tgToken', 'tgChat', 'tgCaption', 'tgAutostart', 'tgApiBase'];
 
 class Settings {
   constructor(file, defaults) {

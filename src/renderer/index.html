@@ -20,6 +20,7 @@
   <div class="status">
     <span id="st-counts"></span>
     <button class="link" id="st-folder" title="Открыть папку с результатами"></button>
+    <span id="st-tg"></span>
     <span class="g"><span id="st-gpu"></span><button class="link" id="btn-settings">⚙ Настройки</button></span>
   </div>
 
@@ -27,7 +28,11 @@
   <div class="ov s" id="ov-settings" hidden>
     <div class="modal" role="dialog" aria-label="Настройки">
       <div class="mh"><span>Настройки</span><button class="x" id="set-x" aria-label="Закрыть">✕</button></div>
-      <div class="mb">
+      <div class="tabs" role="tablist">
+        <button class="tab on" data-tab="general" role="tab">Общие</button>
+        <button class="tab" data-tab="tg" role="tab">Telegram-бот</button>
+      </div>
+      <div class="mb" data-pane="general">
         <div class="row"><div class="l"><b>Папка для сжатых видео</b><span>Сюда сохраняются все результаты</span></div><div class="path" id="set-dir"></div><button class="btn sm" id="set-pick">Выбрать…</button></div>
         <div class="row"><div class="l"><b>Кодирование на видеокарте</b><span id="set-gpu-note"></span></div><button class="tg" id="set-gpu" role="switch" aria-checked="true"></button></div>
         <div class="row"><div class="l"><b>Задач одновременно</b><span>Остальные ждут в очереди</span></div>
@@ -36,6 +41,46 @@
           <select id="set-trash"><option value="trash">В корзину</option><option value="permanent">Удалять насовсем</option></select></div>
         <div class="row"><div class="l"><b>Удалять оригинал по умолчанию</b><span>Галочку можно менять для каждого видео</span></div><button class="tg" id="set-del" role="switch" aria-checked="true"></button></div>
         <div class="row"><div class="l"><b>Уведомление, когда очередь готова</b></div><button class="tg" id="set-notify" role="switch" aria-checked="true"></button></div>
+      </div>
+      <div class="mb" data-pane="tg" hidden>
+        <div class="row"><div class="l"><b>Отправлять готовые видео в Telegram</b><span>Бот сам пришлёт каждое сжатое видео в твой канал</span></div><button class="tg" id="tg-enabled" role="switch" aria-checked="false"></button></div>
+        <div id="tg-fields">
+          <label class="fld"><span>Токен бота</span>
+            <div class="inpwrap"><input id="tg-token" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AAH…"><button class="btn sm" id="tg-eye" type="button">Показать</button></div></label>
+          <label class="fld"><span>Канал</span><input id="tg-chat" autocomplete="off" spellcheck="false" placeholder="@имя_канала, ссылка t.me/… или -1001234567890"></label>
+          <label class="fld"><span>Подпись к видео</span><input id="tg-caption" autocomplete="off" spellcheck="false" placeholder="{name}">
+            <small>{name} — название файла, {size} — размер, {duration} — длительность</small></label>
+          <div class="row"><div class="l"><b>Запускать бота вместе с программой</b><span>Бот включается сам, когда открываешь программу</span></div><button class="tg" id="tg-auto" role="switch" aria-checked="true"></button></div>
+          <div class="botbox">
+            <div class="botstate"><i class="dot" id="tg-dot"></i><span id="tg-state"></span></div>
+            <div class="btns">
+              <button class="btn sm" id="tg-test" type="button">Проверить подключение</button>
+              <button class="btn sm primary" id="tg-start" type="button">Запустить бота</button>
+              <button class="btn sm" id="tg-folder" type="button">Открыть папку бота</button>
+              <button class="btn sm" id="tg-retry" type="button" hidden>Повторить неотправленные</button>
+            </div>
+            <div class="tgmsg" id="tg-msg" hidden></div>
+            <div class="botdir" id="tg-dir"></div>
+          </div>
+          <details class="adv"><summary>Видео больше 50 МБ</summary>
+            <p>Обычный Telegram принимает от бота файлы до 50 МБ. Файлы побольше бот не отправит и покажет причину. Чтобы слать до 2 ГБ, нужен свой локальный сервер Bot API (программа telegram-bot-api, описание: core.telegram.org/bots/api#using-a-local-bot-api-server). Запусти его и впиши адрес сюда.</p>
+            <label class="fld"><span>Адрес локального сервера Bot API (необязательно)</span><input id="tg-api" autocomplete="off" spellcheck="false" placeholder="http://localhost:8081"></label>
+          </details>
+        </div>
+        <div class="howto">
+          <h3>Как запустить бота</h3>
+          <ol>
+            <li>В Telegram найди <b>@BotFather</b> и отправь ему <code>/newbot</code>. Придумай имя и логин (логин заканчивается на <code>bot</code>). В ответ придёт <b>токен</b>, длинная строка вида <code>123456789:AAH…</code>. Вставь его в поле «Токен бота».</li>
+            <li>Создай канал (меню → «Создать канал») или открой свой.</li>
+            <li>Добавь бота в канал <b>администратором</b>: открой канал → название вверху → «Администраторы» → «Добавить администратора» → найди бота по логину → оставь включённым право «Публикация сообщений» → «Сохранить».</li>
+            <li>Впиши канал в поле «Канал». У публичного канала это <code>@имя_канала</code> или ссылка <code>t.me/имя_канала</code>. У приватного скопируй ссылку на любое сообщение из него (она похожа на <code>t.me/c/1234567890/5</code>) и вставь её сюда, программа сама поймёт.</li>
+            <li>Нажми <b>«Проверить подключение»</b>. Бот отправит в канал сообщение «✅ Video Compressor подключён». Если что-то не так, программа напишет, что именно.</li>
+            <li>Нажми <b>«Запустить бота»</b>. С этого момента каждое готовое видео уходит в канал само. Не нужно слать конкретное видео? Сними галочку «Отправить в Telegram» в редакторе.</li>
+            <li>Бот работает, пока открыта программа. Чтобы он работал и без неё, запусти <code>start-bot.bat</code> из папки бота. Его ярлык можно положить в автозагрузку Windows (<code>Win+R</code> → <code>shell:startup</code>).</li>
+          </ol>
+          <p class="hint">Токен хранится только на этом компьютере (в настройках программы и в файле config.json в папке бота). Никому не показывай его. Если токен утёк, выпусти новый у @BotFather командой <code>/revoke</code>.</p>
+          <p class="hint">Видео сжимаются в H.265. Приложения Telegram на телефоне и компьютере его проигрывают, а в браузерной версии оно может не воспроизводиться.</p>
+        </div>
       </div>
       <div class="mf"><button class="btn" id="set-cancel">Отмена</button><button class="btn primary" id="set-ok">Готово</button></div>
     </div>
@@ -85,6 +130,7 @@
   <div class="qs" data-f="qs"></div>
   <div class="opts">
     <label class="chk"><input type="checkbox" data-f="del"><span class="cb">✓</span> Удалить оригинал после сохранения</label>
+    <label class="chk" data-f="tgBox" hidden><input type="checkbox" data-f="tgChk"><span class="cb">✓</span> Отправить в Telegram</label>
     <span class="sp"></span>
     <span data-f="delBox" class="delbox"><button class="btn danger" data-f="delBtn">🗑 Удалить без сохранения</button></span>
     <button class="btn primary big" data-f="save">Сохранить и к следующему →</button>
