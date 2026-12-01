@@ -2,3 +2,5 @@ node_modules/
 dist/
 *.log
 telegram-bot/
+vendor/telegram-bot-api/*
+!vendor/telegram-bot-api/README.txt

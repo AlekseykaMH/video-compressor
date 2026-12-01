@@ -1,6 +1,6 @@
 {
   "name": "video-compressor",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Очередь сжатия видео с обрезкой и кодированием на видеокарте NVIDIA",
   "main": "src/main/main.js",
   "author": "Video Compressor",
@@ -52,15 +52,30 @@
           ]
         }
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     },
     "nsis": {
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "language": "1049",
-      "artifactName": "Video-Compressor-Setup-${version}.${ext}"
+      "artifactName": "Video-Compressor-Setup-${version}.${ext}",
+      "include": "build/installer.nsh"
     },
-    "artifactName": "Video-Compressor-${version}-portable.${ext}"
+    "artifactName": "Video-Compressor-${version}-portable.${ext}",
+    "extraResources": [
+      {
+        "from": "vendor/telegram-bot-api",
+        "to": "telegram-bot-api",
+        "filter": [
+          "**/*",
+          "!README.txt"
+        ]
+      }
+    ]
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AlekseykaMH/video-compressor.git"
   }
 }

@@ -563,6 +563,11 @@ function openSettings() {
   $('#tg-caption').value = s.tgCaption || '{name}';
   toggle($('#tg-auto'), s.tgAutostart !== false);
   $('#tg-api').value = s.tgApiBase || '';
+  toggle($('#tg-local'), s.tgLocalServer !== false);
+  $('#tg-apiid').value = s.tgApiId || '';
+  $('#tg-apihash').value = s.tgApiHash || '';
+  $('#tg-adv').open = !(s.tgApiId && s.tgApiHash) && !!s.tgEnabled;
+  toggle($('#upd-auto'), s.updAuto !== false);
   showTgMsg('');
   selectTab('general');
   refreshTg();
@@ -576,6 +581,7 @@ function tgFields() {
   return {
     tgEnabled: isOn($('#tg-enabled')), tgToken: $('#tg-token').value.trim(), tgChat: $('#tg-chat').value.trim(),
     tgCaption: $('#tg-caption').value || '{name}', tgAutostart: isOn($('#tg-auto')), tgApiBase: $('#tg-api').value.trim(),
+    tgLocalServer: isOn($('#tg-local')), tgApiId: $('#tg-apiid').value.trim(), tgApiHash: $('#tg-apihash').value.trim(),
   };
 }
 function showTgMsg(text, kind) {
@@ -594,7 +600,11 @@ function renderTg() {
   let txt;
   if (t.running) {
     if (t.state === 'error') { cls = 'warn'; txt = `Бот работает, но не может отправить: ${t.error || 'ошибка'}`; }
-    else { cls = 'on'; txt = ['Бот работает', t.username, t.pending ? `в очереди: ${t.pending}` : null, `отправлено: ${t.sent}`].filter(Boolean).join(' · '); }
+    else {
+      cls = 'on';
+      const api = t.api === 'local' ? 'локальный сервер, до 2 ГБ' : t.api === 'custom' ? 'свой сервер' : 'обычный Bot API, до 50 МБ';
+      txt = ['Бот работает', t.username, api, t.pending ? `в очереди: ${t.pending}` : null, `отправлено: ${t.sent}`].filter(Boolean).join(' · ');
+    }
   } else {
     txt = `Бот остановлен${t.startError ? ` · ${t.startError}` : ''}`;
     if (t.startError) cls = 'warn';
@@ -606,7 +616,7 @@ function renderTg() {
   const r = $('#tg-retry');
   r.hidden = !t.failed;
   r.textContent = `Повторить неотправленные (${t.failed})`;
-  $('#tg-dir').textContent = t.dir ? `Бот создан в папке: ${t.dir}` : 'Папка бота (telegram-bot) появится рядом с программой, когда включишь отправку и нажмёшь «Готово».';
+  $('#tg-dir').textContent = t.dir ? `Бот создан в папке: ${t.dir}` : 'Папка бота (telegram-bot) появится внутри папки программы, когда включишь отправку и нажмёшь «Готово».';
 }
 
 function renderTgBar() {
@@ -623,6 +633,7 @@ function selectTab(name) {
   document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === name));
   document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== name; });
   if (name === 'tg') refreshTg();
+  if (name === 'upd') { renderUpd(); api.updState().then((st) => { S.upd = st; renderUpd(); }); }
 }
 
 async function applySettings() {
@@ -633,6 +644,7 @@ async function applySettings() {
     trashMode: $('#set-trash').value,
     deleteByDefault: isOn($('#set-del')),
     notify: isOn($('#set-notify')),
+    updAuto: isOn($('#upd-auto')),
     ...tgFields(),
   });
   closeSettings();
@@ -709,6 +721,7 @@ window.addEventListener('drop', (e) => {
 // горячие клавиши
 window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
+    if (!$('#ov-update').hidden && S.upd && S.upd.phase !== 'ready') { updLater(); return; }
     if (!$('#ov-settings').hidden) { closeSettings(); return; }
     if (ed) ed.resetDeleteBox();
     return;
@@ -753,8 +766,8 @@ $('#tg-test').addEventListener('click', async () => {
   const f = tgFields();
   const btn = $('#tg-test');
   btn.disabled = true;
-  showTgMsg('Проверяю подключение…');
-  const r = await api.tgTest({ token: f.tgToken, chat: f.tgChat, apiBase: f.tgApiBase });
+  showTgMsg(f.tgLocalServer && f.tgApiId && f.tgApiHash && !f.tgApiBase ? 'Проверяю подключение (запускаю локальный сервер Bot API, это может занять несколько секунд)…' : 'Проверяю подключение…');
+  const r = await api.tgTest({ token: f.tgToken, chat: f.tgChat, apiBase: f.tgApiBase, localServer: f.tgLocalServer, apiId: f.tgApiId, apiHash: f.tgApiHash });
   btn.disabled = false;
   if (r.ok) showTgMsg(`Всё в порядке: бот ${r.botName}, канал «${r.chatTitle}». В канал отправлено тестовое сообщение.`, 'ok');
   else showTgMsg(r.error, 'bad');
@@ -790,6 +803,85 @@ $('#tg-retry').addEventListener('click', async () => {
 ['#set-gpu', '#set-del', '#set-notify'].forEach((sel) => $(sel).addEventListener('click', () => toggle($(sel), !isOn($(sel)))));
 $('#ov-settings').addEventListener('mousedown', (e) => { if (e.target === $('#ov-settings')) closeSettings(); });
 
+// ---------- обновления ----------
+const UPD_TEXT = {
+  idle: 'Ещё не проверялось', checking: 'Проверяю…', uptodate: 'У тебя последняя версия',
+};
+function updBusyWarning() { return S.counts.running + S.counts.queued > 0 ? ' Сейчас идёт сжатие: если обновиться, оно прервётся (оригиналы останутся на месте).' : ''; }
+
+function renderUpd() {
+  const u = S.upd;
+  if (!u) return;
+  // вкладка в настройках
+  $('#upd-ver').textContent = `Версия ${u.current || ''}${u.checkedAt ? ` · проверено в ${new Date(u.checkedAt).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}` : ''}`;
+  let cls = ''; let txt = UPD_TEXT[u.phase] || '';
+  if (u.phase === 'available') { cls = 'warn'; txt = `Доступна версия ${u.latest}`; }
+  else if (u.phase === 'downloading') { cls = 'warn'; txt = `Скачиваю версию ${u.latest}… ${u.percent || 0}%`; }
+  else if (u.phase === 'ready') { cls = 'warn'; txt = `Устанавливаю версию ${u.latest}…`; }
+  else if (u.phase === 'error') { cls = 'warn'; txt = u.error || 'Ошибка проверки'; }
+  else if (u.phase === 'uptodate') cls = 'on';
+  $('#upd-dot').className = `dot ${cls}`;
+  $('#upd-state').textContent = txt;
+  const ib = $('#upd-install');
+  ib.hidden = !(u.phase === 'available' || (u.phase === 'error' && u.latest && u.current !== u.latest));
+  ib.textContent = u.canInstall ? `Обновить до ${u.latest}` : 'Открыть страницу загрузки';
+  $('#upd-check').disabled = ['checking', 'downloading', 'ready'].includes(u.phase);
+
+  // всплывающее окно
+  const ov = $('#ov-update');
+  const downloading = u.phase === 'downloading' || u.phase === 'ready';
+  if (downloading) S.updModal = true;
+  ov.hidden = !S.updModal;
+  if (!S.updModal) return;
+  const later = $('#um-later'); const now = $('#um-now');
+  $('#um-pbar').hidden = !downloading;
+  $('#um-err').hidden = u.phase !== 'error';
+  now.hidden = false; later.hidden = false; now.disabled = false;
+  if (downloading) {
+    $('#um-title').textContent = u.auto ? 'Обновление при запуске' : 'Обновление';
+    $('#um-text').textContent = u.phase === 'ready' ? `Устанавливаю версию ${u.latest}. Программа перезапустится сама.` : `Скачиваю версию ${u.latest}… ${u.percent || 0}%`;
+    $('#um-bar').style.width = `${u.percent || 0}%`;
+    now.hidden = true;
+    later.textContent = u.auto ? 'Пропустить' : 'Отмена';
+    later.hidden = u.phase === 'ready';
+  } else if (u.phase === 'error') {
+    $('#um-title').textContent = 'Не удалось обновиться';
+    $('#um-text').textContent = '';
+    $('#um-err').textContent = u.error;
+    later.textContent = 'Закрыть';
+    now.textContent = 'Повторить';
+    now.hidden = !u.latest;
+  } else {
+    $('#um-title').textContent = 'Доступна новая версия';
+    $('#um-text').textContent = `Вышла версия ${u.latest} (у тебя ${u.current}). ${u.canInstall ? 'Программа скачает обновление, установит его и сама перезапустится.' : 'Эта копия запущена без установщика, поэтому обновить её нужно вручную: скачай новую версию на странице релиза.'}${updBusyWarning()}`;
+    later.textContent = 'Позже';
+    now.textContent = u.canInstall ? 'Обновить сейчас' : 'Открыть страницу загрузки';
+  }
+}
+async function updInstall() {
+  const r = await api.updInstall();
+  if (r && r.manual) S.updModal = false;
+  renderUpd();
+}
+function updLater() {
+  const u = S.upd || {};
+  if (u.phase === 'downloading') api.updCancel(); else api.updDismiss();
+  S.updModal = false;
+  renderUpd();
+}
+api.on('upd:state', (st) => { S.upd = st; renderUpd(); });
+api.on('upd:popup', (st) => { S.upd = st; S.updModal = true; renderUpd(); });
+$('#um-now').addEventListener('click', updInstall);
+$('#um-later').addEventListener('click', updLater);
+$('#upd-install').addEventListener('click', () => { S.updModal = true; updInstall(); });
+$('#upd-check').addEventListener('click', async () => {
+  S.settings = await api.setSettings({ updAuto: isOn($('#upd-auto')) });
+  S.upd = await api.updCheck();
+  renderUpd();
+});
+$('#upd-auto').addEventListener('click', () => toggle($('#upd-auto'), !isOn($('#upd-auto'))));
+$('#tg-local').addEventListener('click', () => toggle($('#tg-local'), !isOn($('#tg-local'))));
+
 (async function init() {
   S.settings = await api.getSettings();
   const sys = await api.systemInfo();
@@ -797,6 +889,8 @@ $('#ov-settings').addEventListener('mousedown', (e) => { if (e.target === $('#ov
   S.counts = sys.counts;
   S.saved = (await api.getStats()).saved;
   S.tg = await api.tgStatus();
+  S.upd = await api.updState();
+  renderUpd();
   renderList();
   renderRight();
   renderStatus();

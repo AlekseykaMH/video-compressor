@@ -169,7 +169,7 @@ test('менеджер: создаёт папку бота, ставит вид�
     const dir = mgr.ensureFiles();
     assert.equal(dir, path.join(root, 'telegram-bot'));
     for (const f of ['bot.js', 'config.json', 'start-bot.bat', 'README.txt']) assert.ok(fs.existsSync(path.join(dir, f)), f);
-    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')), { token: 'GOOD:TOKEN', chat: '@my', apiBase: m.url });
+    assert.deepEqual(JSON.parse(fs.readFileSync(path.join(dir, 'config.json'), 'utf8')), { token: 'GOOD:TOKEN', chat: '@my', apiBase: m.url, server: null });
     assert.match(fs.readFileSync(path.join(dir, 'start-bot.bat'), 'utf8'), /ELECTRON_RUN_AS_NODE=1/);
 
     const video = path.join(root, 'поездка.mp4');

@@ -10,7 +10,58 @@ permissions:
   contents: write
 
 jobs:
+  # Локальный сервер Telegram Bot API (нужен для видео больше 50 МБ) собираем из официальных исходников.
+  # Результат кэшируется по версии исходников, поэтому долгая сборка бывает только при их обновлении.
+  bot-api:
+    name: Сервер Bot API
+    runs-on: windows-latest
+    steps:
+      - name: Версия исходников telegram-bot-api
+        id: src
+        shell: bash
+        run: echo "sha=$(git ls-remote https://github.com/tdlib/telegram-bot-api.git HEAD | cut -f1)" >> "$GITHUB_OUTPUT"
+      - name: Кэш готовой сборки
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: telegram-bot-api-dist
+          key: telegram-bot-api-win-x64-v1-${{ steps.src.outputs.sha }}
+      - name: Сборка из исходников
+        if: steps.cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --recursive --depth 1 --shallow-submodules https://github.com/tdlib/telegram-bot-api.git tba
+          $vcpkg = $env:VCPKG_INSTALLATION_ROOT
+          & "$vcpkg\vcpkg.exe" install gperf:x64-windows openssl:x64-windows zlib:x64-windows
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg install failed' }
+          New-Item -ItemType Directory -Path tba\build | Out-Null
+          Set-Location tba\build
+          cmake -A x64 "-DCMAKE_TOOLCHAIN_FILE=$vcpkg/scripts/buildsystems/vcpkg.cmake" ..
+          if ($LASTEXITCODE -ne 0) { throw 'cmake configure failed' }
+          cmake --build . --target telegram-bot-api --config Release --parallel
+          if ($LASTEXITCODE -ne 0) { throw 'cmake build failed' }
+          Set-Location ..\..
+          New-Item -ItemType Directory -Path telegram-bot-api-dist | Out-Null
+          Copy-Item tba\build\Release\telegram-bot-api.exe telegram-bot-api-dist\
+          Copy-Item tba\build\Release\*.dll telegram-bot-api-dist\ -ErrorAction SilentlyContinue
+          # библиотеки среды выполнения Visual C++ кладём рядом, чтобы не требовать их установки у пользователя
+          foreach ($n in 'vcruntime140.dll', 'vcruntime140_1.dll', 'msvcp140.dll') { Copy-Item "$env:SystemRoot\System32\$n" telegram-bot-api-dist\ -ErrorAction SilentlyContinue }
+          Get-ChildItem telegram-bot-api-dist | Format-Table Name, Length
+      - name: Сервер запускается (все DLL на месте)
+        shell: pwsh
+        run: |
+          Set-Location telegram-bot-api-dist
+          .\telegram-bot-api.exe --version
+          if ($LASTEXITCODE -ne 0) { throw "telegram-bot-api.exe не запускается (код $LASTEXITCODE)" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: telegram-bot-api-win-x64
+          path: telegram-bot-api-dist
+          if-no-files-found: error
+
   build:
+    needs: bot-api
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -18,6 +69,10 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/download-artifact@v4
+        with:
+          name: telegram-bot-api-win-x64
+          path: vendor/telegram-bot-api
       - run: npm ci
       - name: Во вшитом ffmpeg есть кодировщики NVIDIA и x265
         shell: bash
@@ -29,6 +84,11 @@ jobs:
         run: npm test
       - name: Сборка установщика
         run: npm run dist
+      - name: Бот и сервер Bot API лежат в собранной программе
+        shell: bash
+        run: |
+          test -f "dist/win-unpacked/resources/telegram-bot-api/telegram-bot-api.exe"
+          "dist/win-unpacked/resources/telegram-bot-api/telegram-bot-api.exe" --version
       - name: Бот запускается из собранной программы
         run: node e2e/bot-packaged.js "dist/win-unpacked/Video Compressor.exe"
       - uses: actions/upload-artifact@v4
@@ -38,13 +98,18 @@ jobs:
             dist/*.exe
             dist/*.zip
           if-no-files-found: error
-      - name: Прикрепить установщик к релизу (для меток вида v1.0.0)
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Выпустить релиз (метка vX.Y.Z или коммит со словом [release] в сообщении)
+        if: startsWith(github.ref, 'refs/tags/v') || contains(github.event.head_commit.message, '[release]')
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if ! gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --title "Video Compressor $GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            TAG="$GITHUB_REF_NAME"
+          else
+            TAG="v$(node -p "require('./package.json').version")"
           fi
-          gh release upload "$GITHUB_REF_NAME" dist/*.exe dist/*.zip --clobber
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --target "$GITHUB_SHA" --title "Video Compressor $TAG" --notes-file RELEASE_NOTES.md
+          fi
+          gh release upload "$TAG" dist/*.exe dist/*.zip --clobber

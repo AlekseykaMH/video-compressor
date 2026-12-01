@@ -31,6 +31,7 @@
       <div class="tabs" role="tablist">
         <button class="tab on" data-tab="general" role="tab">Общие</button>
         <button class="tab" data-tab="tg" role="tab">Telegram-бот</button>
+        <button class="tab" data-tab="upd" role="tab">Обновления</button>
       </div>
       <div class="mb" data-pane="general">
         <div class="row"><div class="l"><b>Папка для сжатых видео</b><span>Сюда сохраняются все результаты</span></div><div class="path" id="set-dir"></div><button class="btn sm" id="set-pick">Выбрать…</button></div>
@@ -62,9 +63,18 @@
             <div class="tgmsg" id="tg-msg" hidden></div>
             <div class="botdir" id="tg-dir"></div>
           </div>
-          <details class="adv"><summary>Видео больше 50 МБ</summary>
-            <p>Обычный Telegram принимает от бота файлы до 50 МБ. Файлы побольше бот не отправит и покажет причину. Чтобы слать до 2 ГБ, нужен свой локальный сервер Bot API (программа telegram-bot-api, описание: core.telegram.org/bots/api#using-a-local-bot-api-server). Запусти его и впиши адрес сюда.</p>
-            <label class="fld"><span>Адрес локального сервера Bot API (необязательно)</span><input id="tg-api" autocomplete="off" spellcheck="false" placeholder="http://localhost:8081"></label>
+          <details class="adv" id="tg-adv"><summary>Видео больше 50 МБ (локальный сервер Bot API)</summary>
+            <p>Обычный Telegram принимает от бота файлы только до 50 МБ. В программу встроен локальный сервер Bot API (telegram-bot-api): через него бот отправляет видео до 2 ГБ. Сервер сам запускается и останавливается вместе с ботом. Ему нужны два значения от Telegram, они бесплатные:</p>
+            <ol class="mini">
+              <li>Открой <b>my.telegram.org</b> и войди по номеру телефона.</li>
+              <li>Выбери <b>API development tools</b> и создай приложение (название и короткое имя любые, например «VideoCompressor»).</li>
+              <li>Скопируй <b>App api_id</b> (число) и <b>App api_hash</b> (32 символа) в поля ниже.</li>
+            </ol>
+            <div class="row"><div class="l"><b>Использовать встроенный локальный сервер</b><span>Работает, когда заполнены api_id и api_hash</span></div><button class="tg" id="tg-local" role="switch" aria-checked="true"></button></div>
+            <label class="fld"><span>api_id</span><input id="tg-apiid" autocomplete="off" spellcheck="false" placeholder="1234567" inputmode="numeric"></label>
+            <label class="fld"><span>api_hash</span><input id="tg-apihash" type="password" autocomplete="off" spellcheck="false" placeholder="0123456789abcdef0123456789abcdef"></label>
+            <p>Когда бот впервые переезжает на локальный сервер, программа один раз «выписывает» его из обычного Bot API (так требует Telegram). После этого около 10 минут бот не сможет работать через обычный сервер.</p>
+            <label class="fld"><span>Свой адрес сервера Bot API (необязательно, вместо встроенного)</span><input id="tg-api" autocomplete="off" spellcheck="false" placeholder="http://localhost:8081"></label>
           </details>
         </div>
         <div class="howto">
@@ -82,7 +92,27 @@
           <p class="hint">Видео сжимаются в H.265. Приложения Telegram на телефоне и компьютере его проигрывают, а в браузерной версии оно может не воспроизводиться.</p>
         </div>
       </div>
+      <div class="mb" data-pane="upd" hidden>
+        <div class="row"><div class="l"><b>Версия программы</b><span id="upd-ver"></span></div><button class="btn sm" id="upd-check" type="button">Проверить обновления</button></div>
+        <div class="botbox">
+          <div class="botstate"><i class="dot" id="upd-dot"></i><span id="upd-state"></span></div>
+          <div class="btns"><button class="btn sm primary" id="upd-install" type="button" hidden></button></div>
+        </div>
+        <div class="row"><div class="l"><b>Обновляться автоматически</b><span>Проверка при запуске и каждые 5 минут. Если вышла новая версия, программа покажет окно с предложением обновиться</span></div><button class="tg" id="upd-auto" role="switch" aria-checked="true"></button></div>
+        <p class="hint2">Автоустановка работает, если программа поставлена установщиком (Video-Compressor-Setup). Из portable-версии программа только сообщит о новой версии и откроет страницу загрузки.</p>
+      </div>
       <div class="mf"><button class="btn" id="set-cancel">Отмена</button><button class="btn primary" id="set-ok">Готово</button></div>
+    </div>
+  </div>
+  <div class="ov s" id="ov-update" hidden>
+    <div class="modal narrow" role="dialog" aria-label="Обновление">
+      <div class="mh"><span id="um-title">Доступно обновление</span></div>
+      <div class="mb">
+        <p class="umtext" id="um-text"></p>
+        <div class="pbar" id="um-pbar" hidden><i id="um-bar"></i></div>
+        <div class="tgmsg bad" id="um-err" hidden></div>
+      </div>
+      <div class="mf"><button class="btn" id="um-later" type="button">Позже</button><button class="btn primary" id="um-now" type="button">Обновить сейчас</button></div>
     </div>
   </div>
 </div>

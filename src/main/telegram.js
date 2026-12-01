@@ -6,8 +6,10 @@ const path = require('path');
 const { spawn } = require('child_process');
 const { EventEmitter } = require('events');
 const Util = require('../renderer/util');
+const Bot = require('../bot/bot.js');
 
 const BOT_FOLDER = 'telegram-bot';
+const SERVER_PORT = 18081; // порт локального сервера Bot API (только 127.0.0.1)
 
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch (_) { return null; } };
 const writeJson = (f, o) => { const t = `${f}.tmp`; fs.writeFileSync(t, JSON.stringify(o, null, 2)); fs.renameSync(t, f); };
@@ -20,13 +22,18 @@ class TelegramManager extends EventEmitter {
    * roots       — где пробовать создать папку бота: сначала рядом с программой, потом запасной вариант
    * botSource   — путь к src/bot/bot.js
    * execPath    — чем запускать бота (в программе это сам exe, работающий как Node)
+   * serverExe   — путь к вшитому telegram-bot-api (локальный сервер Bot API)
    */
-  constructor({ getSettings, roots, botSource, execPath }) {
+  constructor({ getSettings, roots, botSource, execPath, serverExe = '', serverRunner = '', serverPort = SERVER_PORT, cloudBase = '' }) {
     super();
     this.getSettings = getSettings;
     this.roots = roots;
     this.botSource = botSource;
     this.execPath = execPath;
+    this.serverExe = serverExe;
+    this.serverRunner = serverRunner; // только для тестов: чем запускать «сервер»
+    this.serverPort = serverPort;
+    this.cloudBase = cloudBase; // адрес обычного Bot API (в тестах подменяется)
     this.dir = null;
     this.child = null;
     this.startError = '';
@@ -51,9 +58,30 @@ class TelegramManager extends EventEmitter {
     return null;
   }
 
+  // Если раньше бот жил в запасной папке (данные программы), а теперь в папку программы писать можно,
+  // переносим его на главное место, чтобы всё лежало внутри папки программы.
+  migrateToPrimary() {
+    const [primary, ...others] = this.roots;
+    const target = path.join(primary, BOT_FOLDER);
+    if (fs.existsSync(target)) return;
+    for (const root of others) {
+      const old = path.join(root, BOT_FOLDER);
+      if (!fs.existsSync(old)) continue;
+      try {
+        fs.mkdirSync(primary, { recursive: true });
+        fs.accessSync(primary, fs.constants.W_OK);
+        fs.cpSync(old, target, { recursive: true });
+      } catch (_) { try { fs.rmSync(target, { recursive: true, force: true }); } catch (__) { /* ignore */ } return; }
+      try { fs.rmSync(old, { recursive: true, force: true }); } catch (_) { /* ignore */ }
+      return;
+    }
+  }
+
   // Папка бота: <папка программы>/telegram-bot. Если туда писать нельзя (например, Program Files), берём запасную.
   resolveDir() {
     if (this.dir && fs.existsSync(this.dir)) return this.dir;
+    this.migrateToPrimary();
+    this.dir = null;
     let lastErr;
     for (const root of this.roots) {
       const dir = path.join(root, BOT_FOLDER);
@@ -109,7 +137,48 @@ class TelegramManager extends EventEmitter {
   writeConfig() {
     const s = this.getSettings();
     const dir = this.resolveDir();
-    writeJson(path.join(dir, 'config.json'), { token: s.tgToken || '', chat: s.tgChat || '', apiBase: s.tgApiBase || '' });
+    writeJson(path.join(dir, 'config.json'), {
+      token: s.tgToken || '', chat: s.tgChat || '', apiBase: s.tgApiBase || '', server: this.serverConfig(s),
+    });
+  }
+
+  /**
+   * Настройки встроенного локального сервера Bot API или null, если он не нужен:
+   * выключен, не вписаны api_id / api_hash или указан свой адрес сервера.
+   */
+  serverConfig(s = this.getSettings()) {
+    if (s.tgApiBase || s.tgLocalServer === false) return null;
+    if (!String(s.tgApiId || '').trim() || !String(s.tgApiHash || '').trim()) return null;
+    return {
+      exe: this.serverExe, runner: this.serverRunner, apiId: String(s.tgApiId).trim(), apiHash: String(s.tgApiHash).trim(),
+      port: this.serverPort, dir: path.join(this.resolveDir(), 'api-server'), cloudBase: this.cloudBase || '',
+    };
+  }
+
+  // Кнопка «Проверить подключение»: при необходимости на время проверки поднимает локальный сервер.
+  async testConnection(form) {
+    let server = null;
+    try {
+      server = this.serverConfig({ tgApiBase: form.apiBase, tgLocalServer: form.localServer, tgApiId: form.apiId, tgApiHash: form.apiHash });
+    } catch (e) { return { ok: false, error: e.message }; }
+    if (!server) return Bot.checkConnection({ token: form.token, chat: form.chat, apiBase: form.apiBase }, { sendTest: true });
+    let handle = null;
+    try {
+      await Bot.logOutCloudOnce({ token: form.token, cloudBase: server.cloudBase }, server.dir);
+      handle = await Bot.startLocalServer(server);
+      return await Bot.checkConnection({ token: form.token, chat: form.chat, apiBase: handle.apiBase }, { sendTest: true });
+    } catch (e) {
+      return { ok: false, error: e.message };
+    } finally {
+      if (handle && handle.spawned && !this.isRunning()) handle.stop();
+    }
+  }
+
+  // Останавливает локальный сервер, если он остался работать после бота.
+  stopServer() {
+    const dir = this.dir || this.findExisting();
+    if (!dir) return false;
+    return Bot.killRememberedServer({ dir: path.join(dir, 'api-server'), port: this.serverPort });
   }
 
   status() {
@@ -123,6 +192,7 @@ class TelegramManager extends EventEmitter {
       running,
       username: running ? st.username : null,
       state: running ? st.state : 'stopped',
+      api: running ? st.api || 'cloud' : null,
       error: running ? st.error : null,
       sent: st ? st.sentTotal || 0 : 0,
       pending: dir ? countJson(path.join(dir, 'outbox')) + countJson(path.join(dir, 'sending')) : 0,
@@ -163,11 +233,18 @@ class TelegramManager extends EventEmitter {
     if (this.child) { try { this.child.kill(); } catch (_) { /* ignore */ } this.child = null; }
     else if (st && st.pid && alive(st.pid)) { try { process.kill(st.pid); } catch (_) { /* ignore */ } }
     if (this.dir) { try { fs.unlinkSync(path.join(this.dir, 'status.json')); } catch (_) { /* ignore */ } }
+    this.stopServer();
     return this.status();
   }
 
   // Вызывается при выходе из программы: останавливаем только бота, запущенного самой программой.
-  shutdown() { if (this.child) { try { this.child.kill(); } catch (_) { /* ignore */ } } }
+  // Локальный сервер Bot API останавливается вместе с ним. Бота из start-bot.bat не трогаем.
+  shutdown() {
+    if (!this.child) return;
+    try { this.child.kill(); } catch (_) { /* ignore */ }
+    this.child = null;
+    this.stopServer();
+  }
 
   // Вызывается после смены настроек.
   applySettings() {

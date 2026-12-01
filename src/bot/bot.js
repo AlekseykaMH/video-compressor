@@ -8,7 +8,11 @@
 // бот пробует снова каждые 30 секунд: исправь настройки, и всё уйдёт само.
 
 const fs = require('fs');
+const os = require('os');
+const net = require('net');
 const path = require('path');
+const crypto = require('crypto');
+const { spawn } = require('child_process');
 
 const DEFAULT_API = 'https://api.telegram.org';
 const CLOUD_LIMIT_MB = 50; // лимит обычного Bot API
@@ -111,6 +115,102 @@ async function checkConnection(cfg, { sendTest = true } = {}) {
   }
 }
 
+// ---------- локальный сервер Bot API (telegram-bot-api) ----------
+// Нужен, чтобы слать видео до 2 ГБ: обычный Bot API принимает не больше 50 МБ.
+// Программа telegram-bot-api вшита в установщик. Ей нужны api_id и api_hash с my.telegram.org.
+
+const portOpen = (port, host = '127.0.0.1', timeout = 800) => new Promise((resolve) => {
+  const s = net.connect({ port, host });
+  const done = (v) => { s.destroy(); resolve(v); };
+  s.setTimeout(timeout, () => done(false));
+  s.once('connect', () => done(true));
+  s.once('error', () => done(false));
+});
+
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (e) { return e.code === 'EPERM'; } };
+
+/**
+ * Запускает локальный сервер или подключается к уже работающему на этом порту.
+ * server: { exe, apiId, apiHash, port, dir, tempDir?, runner? } (runner: чем запускать exe, нужен только тестам)
+ * Возвращает { apiBase, spawned, stop() }.
+ */
+async function startLocalServer(server) {
+  const apiBase = `http://127.0.0.1:${server.port}`;
+  if (await portOpen(server.port)) return { apiBase, spawned: false, stop() {} };
+  if (!server.exe || !fs.existsSync(server.exe)) {
+    throw new TgError('Не найден встроенный сервер Bot API (telegram-bot-api). Переустанови программу', { kind: 'config', own: true });
+  }
+  if (!/^\d+$/.test(String(server.apiId || '')) || !/^[0-9a-f]{32}$/i.test(String(server.apiHash || ''))) {
+    throw new TgError('Неверные api_id / api_hash. Возьми их на my.telegram.org → API development tools', { kind: 'config', own: true });
+  }
+  const dir = server.dir;
+  const tempDir = server.tempDir || path.join(os.tmpdir(), 'video-compressor-botapi');
+  for (const d of [dir, path.join(dir, 'data'), tempDir]) fs.mkdirSync(d, { recursive: true });
+  const logFile = path.join(dir, 'server.log');
+  try { if (fs.statSync(logFile).size > 5 * 1024 * 1024) fs.writeFileSync(logFile, ''); } catch (_) { /* нет лога */ }
+
+  const args = [
+    '--local', `--api-id=${server.apiId}`, `--api-hash=${server.apiHash}`,
+    '--http-ip-address=127.0.0.1', `--http-port=${server.port}`,
+    `--dir=${path.join(dir, 'data')}`, `--temp-dir=${tempDir}`, `--log=${logFile}`, '--verbosity=1',
+  ];
+  let tail = '';
+  let exited = false;
+  const child = server.runner
+    ? spawn(server.runner, [server.exe, ...args], { cwd: path.dirname(server.exe), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] })
+    : spawn(server.exe, args, { cwd: path.dirname(server.exe), windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+  child.stderr.on('data', (d) => { tail = (tail + d.toString()).slice(-500); });
+  child.on('error', (e) => { exited = true; tail = e.message; });
+  child.on('close', () => { exited = true; });
+  const pidFile = path.join(dir, 'server.pid');
+  if (child.pid) { try { fs.writeFileSync(pidFile, String(child.pid)); } catch (_) { /* не критично */ } }
+  const stop = () => {
+    try { child.kill(); } catch (_) { /* ignore */ }
+    try { fs.unlinkSync(pidFile); } catch (_) { /* ignore */ }
+  };
+
+  const t0 = Date.now();
+  while (!exited && Date.now() - t0 < (server.startTimeoutMs || 30000)) {
+    if (await portOpen(server.port)) return { apiBase, spawned: true, stop, child };
+    await new Promise((r) => setTimeout(r, 250));
+  }
+  stop();
+  let why = tail.trim().split('\n').pop();
+  if (!why) { try { why = fs.readFileSync(logFile, 'utf8').trim().split('\n').pop(); } catch (_) { /* нет лога */ } }
+  throw new TgError(`Локальный сервер Bot API не запустился${why ? `: ${why}` : ''}`, { kind: 'config', own: true });
+}
+
+// Останавливает сервер, который запомнен в server.pid (если бота прибили, не дав ему прибрать за собой).
+// Файл, оставшийся с прошлого включения компьютера, игнорируем: номер процесса мог достаться другой программе.
+function killRememberedServer(server) {
+  const pidFile = path.join(server.dir, 'server.pid');
+  let pid = 0;
+  let killed = false;
+  try {
+    pid = parseInt(fs.readFileSync(pidFile, 'utf8'), 10);
+    const bootedAt = Date.now() - os.uptime() * 1000;
+    if (pid && fs.statSync(pidFile).mtimeMs >= bootedAt && pidAlive(pid)) { process.kill(pid); killed = true; }
+  } catch (_) { /* нет файла или процесса */ }
+  try { fs.unlinkSync(pidFile); } catch (_) { /* ignore */ }
+  return killed;
+}
+
+// Бот, который раньше работал через обычный Bot API, надо один раз «выписать» оттуда (требование Telegram
+// для перехода на локальный сервер). Помечаем, что это сделано, чтобы не повторять.
+async function logOutCloudOnce(cfg, dir) {
+  if (!cfg.token) return;
+  const tag = crypto.createHash('sha256').update(cfg.token).digest('hex').slice(0, 16);
+  const marker = path.join(dir, `loggedout-${tag}`);
+  if (fs.existsSync(marker)) return;
+  try {
+    await call({ token: cfg.token, apiBase: cfg.cloudBase || DEFAULT_API }, 'logOut', { timeoutMs: 15000 });
+  } catch (e) {
+    if (e.kind === 'network' || e.status === 429 || e.status >= 500) return; // попробуем в следующий раз
+    if (e.status === 401) return; // токен неверный, это покажет проверка подключения
+  }
+  try { fs.mkdirSync(dir, { recursive: true }); fs.writeFileSync(marker, new Date().toISOString()); } catch (_) { /* не критично */ }
+}
+
 async function sendVideo(cfg, task) {
   const chat = normalizeChat(cfg.chat);
   const caption = String(task.caption || '').slice(0, 1000);
@@ -124,7 +224,7 @@ async function sendVideo(cfg, task) {
   });
 }
 
-module.exports = { normalizeChat, checkConnection, sendVideo, call, friendly, TgError, CLOUD_LIMIT_MB, LOCAL_LIMIT_MB, DEFAULT_API };
+module.exports = { normalizeChat, checkConnection, sendVideo, call, friendly, TgError, CLOUD_LIMIT_MB, LOCAL_LIMIT_MB, DEFAULT_API, startLocalServer, killRememberedServer, logOutCloudOnce, portOpen };
 
 // ---------- сам бот (запускается, когда файл выполняют напрямую) ----------
 if (require.main === module) {
@@ -145,7 +245,7 @@ if (require.main === module) {
     try { fs.appendFileSync(LOG, line + '\n'); } catch (_) { /* не критично */ }
   };
 
-  const state = { pid: process.pid, startedAt: Date.now(), beat: Date.now(), state: 'idle', error: null, username: null, sentTotal: 0, failedTotal: 0 };
+  const state = { pid: process.pid, startedAt: Date.now(), beat: Date.now(), state: 'idle', error: null, api: 'cloud', username: null, sentTotal: 0, failedTotal: 0 };
   let pauseUntil = 0;
   let stopping = false;
   const beat = () => { state.beat = Date.now(); try { writeJson(STATUS, state); } catch (_) { /* ignore */ } };
@@ -177,14 +277,44 @@ if (require.main === module) {
     }
     beat();
     const hb = setInterval(beat, 3000);
-    const shutdown = () => { stopping = true; clearInterval(hb); state.state = 'stopped'; state.beat = 0; try { writeJson(STATUS, state); } catch (_) { /* ignore */ } process.exit(0); };
+    let srv = null; // локальный сервер Bot API, запущенный этим ботом
+    const shutdown = () => {
+      stopping = true; clearInterval(hb); state.state = 'stopped'; state.beat = 0;
+      if (srv) srv.stop();
+      try { writeJson(STATUS, state); } catch (_) { /* ignore */ }
+      process.exit(0);
+    };
+    process.on('exit', () => { if (srv) srv.stop(); });
     process.on('SIGINT', shutdown);
     process.on('SIGTERM', shutdown);
     log('Бот запущен. Жду видео в папке outbox.');
 
     while (!stopping) {
-      const cfg = readJson(CONFIG);
-      if (!cfg) { state.state = 'error'; state.error = 'Не найден config.json'; await sleep(5000); continue; }
+      const raw = readJson(CONFIG);
+      if (!raw) { state.state = 'error'; state.error = 'Не найден config.json'; await sleep(5000); continue; }
+      let cfg = raw;
+      if (raw.server) {
+        // локальный сервер Bot API: поднимаем (или переподнимаем, если он упал)
+        if (srv && !(await portOpen(raw.server.port))) { log('Локальный сервер Bot API перестал отвечать.'); srv.stop(); srv = null; }
+        if (!srv && Date.now() >= pauseUntil) {
+          try {
+            await logOutCloudOnce(Object.assign({}, raw, { cloudBase: raw.server.cloudBase }), raw.server.dir);
+            srv = await startLocalServer(raw.server);
+            state.state = 'idle'; state.error = null;
+            log(`Локальный сервер Bot API запущен (${srv.apiBase}).`);
+          } catch (e) {
+            state.state = 'error'; state.error = e.message;
+            pauseUntil = Date.now() + (raw.pauseMs || 30000);
+            log(`${e.message}. Повторю через 30 секунд.`);
+          }
+        }
+        if (!srv) { beat(); await sleep(1000); continue; }
+        cfg = Object.assign({}, raw, { apiBase: srv.apiBase });
+        state.api = 'local';
+      } else {
+        if (srv) { srv.stop(); srv = null; }
+        state.api = raw.apiBase ? 'custom' : 'cloud';
+      }
       if (!state.username && cfg.token) {
         try { const me = await call(cfg, 'getMe'); state.username = me.username ? `@${me.username}` : me.first_name; } catch (_) { /* выяснится при отправке */ }
       }
@@ -206,7 +336,7 @@ if (require.main === module) {
         if (!fs.existsSync(task.file)) throw new TgError('Файл не найден (его удалили или переместили)', { kind: 'permanent', own: true });
         const size = fs.statSync(task.file).size;
         if (size > limit * 1048576) {
-          throw new TgError(`Файл ${mb(size)} МБ больше лимита Telegram (${limit} МБ). Для больших файлов нужен локальный Bot API сервер (см. настройки программы)`, { kind: 'toolarge', own: true });
+          throw new TgError(`Файл ${mb(size)} МБ больше лимита Telegram (${limit} МБ). Чтобы слать до ${LOCAL_LIMIT_MB} МБ, включи локальный сервер Bot API (Настройки → Telegram-бот)`, { kind: 'toolarge', own: true });
         }
         state.state = 'sending';
         state.error = null;
