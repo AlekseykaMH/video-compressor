@@ -186,6 +186,21 @@ test('менеджер: создаёт папку бота, ставит вид�
   } finally { mgr.shutdown(); mgr.stop(); m.server.close(); }
 });
 
+test('менеджер: описание видео становится подписью', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-app3-'));
+  const settings = { tgEnabled: true, tgToken: 'GOOD:TOKEN', tgChat: '@my', tgApiBase: '', tgCaption: '{name}', tgAutostart: false };
+  const mgr = new TelegramManager({ getSettings: () => settings, roots: [root], botSource: path.join(__dirname, '..', 'src', 'bot', 'bot.js'), execPath: process.execPath });
+  const info = { width: 1280, height: 720, duration: 30, size: 5 * 1024 * 1024 };
+  const read = (id) => JSON.parse(fs.readFileSync(path.join(root, 'telegram-bot', 'outbox', `${id}.json`), 'utf8'));
+  const id1 = mgr.enqueue({ jobId: 'a', file: path.join(root, 'Крутойоткат.mp4'), info, title: 'Крутой/откат: «тест»?' });
+  assert.equal(read(id1).caption, 'Крутой/откат: «тест»?', 'подпись — текст как есть, без чистки для имени файла');
+  const id2 = mgr.enqueue({ jobId: 'b', file: path.join(root, 'без описания.mp4'), info });
+  assert.equal(read(id2).caption, 'без описания', 'без описания подпись — название файла');
+  settings.tgCaption = '{name} · {duration}';
+  const id3 = mgr.enqueue({ jobId: 'c', file: path.join(root, 'x.mp4'), info, title: 'Откат' });
+  assert.equal(read(id3).caption, 'Откат · 0:30');
+});
+
 test('менеджер: «Повторить» возвращает неотправленное в очередь', async () => {
   const m = await mockTelegram();
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vc-app2-'));

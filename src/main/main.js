@@ -120,7 +120,7 @@ app.whenReady().then(async () => {
       if (s.tgEnabled && job && job.sendTelegram !== false) {
         if (!s.tgToken || !s.tgChat) send('tg:job', { id: u.id, state: 'failed', error: 'Не заполнены токен бота и канал (Настройки → Telegram-бот)' });
         else {
-          try { tg.enqueue({ jobId: u.id, file: u.outPath, info: u.outInfo }); } catch (err) { send('tg:job', { id: u.id, state: 'failed', error: err.message }); }
+          try { tg.enqueue({ jobId: u.id, file: u.outPath, info: u.outInfo, title: u.title }); } catch (err) { send('tg:job', { id: u.id, state: 'failed', error: err.message }); }
         }
       }
     }

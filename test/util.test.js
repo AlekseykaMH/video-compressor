@@ -30,6 +30,18 @@ test('fileUrl экранирует спецсимволы и кириллицу'
   assert.equal(U.fileUrl('/tmp/x y.mp4'), 'file:///tmp/x%20y.mp4');
 });
 
+test('safeFileName делает из описания допустимое имя файла', () => {
+  assert.equal(U.safeFileName('Крутой откат на Мираже'), 'Крутой откат на Мираже');
+  assert.equal(U.safeFileName('a/b:c*d?"e<f>g|h'), 'abcdefgh');
+  assert.equal(U.safeFileName('  ...точки...  '), 'точки');
+  assert.equal(U.safeFileName('CON'), '_CON');
+  assert.equal(U.safeFileName('???'), '');
+  assert.equal(U.safeFileName(''), '');
+  assert.equal(U.safeFileName(undefined), '');
+  assert.equal(U.safeFileName('😀 финал'), '😀 финал');
+  assert.ok(U.safeFileName('x'.repeat(300)).length <= 120);
+});
+
 test('estimate: качество влияет на размер, обрезка уменьшает', () => {
   const info = { vcodec: 'h264', vBitrate: 20e6, size: 100e6, duration: 40, hasAudio: true };
   const hi = U.estimate(info, 40, 'high').bytes;

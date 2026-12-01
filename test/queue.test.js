@@ -77,6 +77,18 @@ test('сжатие с обрезкой и удалением оригинала'
   assert.ok(!fs.readdirSync(outDir).some((f) => f.endsWith('.part')));
 });
 
+test('описание становится именем файла результата', async () => {
+  const { q } = makeQueue();
+  const info = { ...(await ffmpeg.probe(src)), size: fs.statSync(src).size };
+  const p = waitDone(q, 'named');
+  q.add({ id: 'named', path: src, start: 0, end: info.duration, quality: 'min', deleteOriginal: false, title: 'Крутой/откат: тест?', info });
+  const r = await p;
+  assert.equal(r.state, 'done', r.error);
+  assert.equal(path.basename(r.outPath), 'Крутойоткат тест.mp4');
+  assert.equal(r.title, 'Крутой/откат: тест?');
+  assert.ok(fs.existsSync(r.outPath));
+});
+
 test('без галочки оригинал остаётся, одинаковые имена не затираются', async () => {
   const { q } = makeQueue();
   const info = { ...(await ffmpeg.probe(src)), size: fs.statSync(src).size };

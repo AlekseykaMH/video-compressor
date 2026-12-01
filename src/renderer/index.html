@@ -49,7 +49,7 @@
             <div class="inpwrap"><input id="tg-token" type="password" autocomplete="off" spellcheck="false" placeholder="123456789:AAH…"><button class="btn sm" id="tg-eye" type="button">Показать</button></div></label>
           <label class="fld"><span>Канал</span><input id="tg-chat" autocomplete="off" spellcheck="false" placeholder="@имя_канала, ссылка t.me/… или -1001234567890"></label>
           <label class="fld"><span>Подпись к видео</span><input id="tg-caption" autocomplete="off" spellcheck="false" placeholder="{name}">
-            <small>{name} — название файла, {size} — размер, {duration} — длительность</small></label>
+            <small>{name} — описание видео (если не заполнено, то название файла), {size} — размер, {duration} — длительность</small></label>
           <div class="row"><div class="l"><b>Запускать бота вместе с программой</b><span>Бот включается сам, когда открываешь программу</span></div><button class="tg" id="tg-auto" role="switch" aria-checked="true"></button></div>
           <div class="botbox">
             <div class="botstate"><i class="dot" id="tg-dot"></i><span id="tg-state"></span></div>
@@ -126,10 +126,15 @@
     <div class="tm">с <input class="inp" data-f="inStart" spellcheck="false"> по <input class="inp" data-f="inEnd" spellcheck="false"></div>
     <div class="res" data-f="res"></div>
   </div>
+  <div class="titlerow">
+    <label for="ed-title">Описание</label>
+    <input id="ed-title" class="titleinp" data-f="title" maxlength="150" autocomplete="off" spellcheck="true" placeholder="Короткое описание отката">
+    <span class="titlehint" data-f="titleHint"></span>
+  </div>
   <div class="qh">Качество результата <span data-f="qnote"></span></div>
   <div class="qs" data-f="qs"></div>
   <div class="opts">
-    <label class="chk"><input type="checkbox" data-f="del"><span class="cb">✓</span> Удалить оригинал после сохранения</label>
+    <label class="chk"><input type="checkbox" data-f="del"><span class="cb">✓</span> Удалить оригинал</label>
     <label class="chk" data-f="tgBox" hidden><input type="checkbox" data-f="tgChk"><span class="cb">✓</span> Отправить в Telegram</label>
     <span class="sp"></span>
     <span data-f="delBox" class="delbox"><button class="btn danger" data-f="delBtn">🗑 Удалить без сохранения</button></span>

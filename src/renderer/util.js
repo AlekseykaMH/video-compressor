@@ -56,7 +56,21 @@
     return 'file://' + encodeURI(s).replace(/[#?]/g, (c) => '%' + c.charCodeAt(0).toString(16).toUpperCase());
   }
 
-  const api = { fmtTime, parseTime, fmtSize, estimate, fileUrl };
+  // Описание -> имя файла, допустимое в Windows. Пустая строка, если из описания имени не получилось.
+  function safeFileName(title) {
+    let s = String(title || '')
+      .replace(/[\u0000-\u001f]/g, ' ')
+      .replace(/[<>:"/\\|?*]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .replace(/^\.+/, '');
+    if (s.length > 120) s = s.slice(0, 120);
+    s = s.trim().replace(/[. ]+$/, '');
+    if (/^(con|prn|aux|nul|com[1-9]|lpt[1-9])$/i.test(s.split('.')[0])) s = `_${s}`;
+    return s;
+  }
+
+  const api = { fmtTime, parseTime, fmtSize, estimate, fileUrl, safeFileName };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.Util = api;
 })(typeof window !== 'undefined' ? window : globalThis);

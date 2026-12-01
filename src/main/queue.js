@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { EventEmitter } = require('events');
+const { safeFileName } = require('../renderer/util');
 
 class JobQueue extends EventEmitter {
   /**
@@ -99,7 +100,8 @@ class JobQueue extends EventEmitter {
     const outDur = Math.max(0.1, job.end - job.start);
     const dir = settings.outputDir;
     fs.mkdirSync(dir, { recursive: true });
-    const base = path.parse(job.path).name;
+    // если ввели описание, оно становится именем файла; иначе остаётся прежнее название
+    const base = safeFileName(job.title) || path.parse(job.path).name;
     const out = this._uniqueOutput(dir, base);
     const part = out + '.part';
     const cleanup = () => { try { fs.unlinkSync(part); } catch (_) { /* нет файла */ } this.reserved.delete(out); };
@@ -138,7 +140,7 @@ class JobQueue extends EventEmitter {
 
       const inSize = job.info.size || fs.statSync(job.path).size;
       const trimmed = job.start > 0.05 || job.end < job.info.duration - 0.05;
-      if (!trimmed && outSize >= inSize) {
+      if (!trimmed && outSize >= inSize && !safeFileName(job.title)) {
         // Сжатие не помогло — оставляем оригинал как есть
         cleanup();
         e.state = 'done';
@@ -163,6 +165,7 @@ class JobQueue extends EventEmitter {
       e.state = 'done';
       this._emit(job.id, {
         state: 'done', percent: 100, outPath: out, inSize, outSize,
+        title: job.title || '',
         outInfo: { width: outInfo.width, height: outInfo.height, duration: outInfo.duration, size: outSize },
         saved: originalDeleted ? Math.max(0, inSize - outSize) : 0, originalDeleted,
         trashMode: settings.trashMode, note: [note, delError].filter(Boolean).join('. '),

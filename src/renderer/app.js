@@ -1,5 +1,5 @@
 'use strict';
-const { fmtTime, parseTime, fmtSize, estimate, fileUrl } = window.Util;
+const { fmtTime, parseTime, fmtSize, estimate, fileUrl, safeFileName } = window.Util;
 // api (window.api) приходит из preload.js
 const $ = (s, r = document) => r.querySelector(s);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -95,7 +95,7 @@ function updateListEl(item) {
   let el = listEls.get(item.id);
   if (!el) { el = createListEl(item); listEls.set(item.id, el); }
   el.classList.toggle('sel', item.id === S.selId);
-  $('.nm', el).textContent = item.name;
+  $('.nm', el).textContent = (item.title && item.title.trim()) || item.name;
   $('.nm', el).title = item.path;
   const img = $('img', el);
   if (item.poster) { img.src = fileUrl(item.poster); img.hidden = false; } else img.hidden = true;
@@ -313,7 +313,16 @@ function buildEditor(item, right) {
   if (item.sendTelegram === undefined) item.sendTelegram = true;
   f.tgBox.hidden = !S.settings.tgEnabled;
   f.tgChk.checked = item.sendTelegram;
-  f.tgChk.addEventListener('change', () => { item.sendTelegram = f.tgChk.checked; });
+  f.tgChk.addEventListener('change', () => { item.sendTelegram = f.tgChk.checked; updateTitleHint(); });
+  function updateTitleHint() {
+    const safe = safeFileName(item.title);
+    if (!item.title || !item.title.trim()) f.titleHint.textContent = 'Если оставить пустым, файл сохранится под прежним названием.';
+    else if (!safe) f.titleHint.textContent = 'Из этого текста не получается имя файла, останется прежнее название. В Telegram текст уйдёт как есть.';
+    else f.titleHint.textContent = `Файл: «${safe}.mp4»${S.settings.tgEnabled && item.sendTelegram !== false ? ' · этот же текст уйдёт в Telegram' : ''}`;
+  }
+  f.title.value = item.title || '';
+  f.title.addEventListener('input', () => { item.title = f.title.value; updateTitleHint(); updateListEl(item); });
+  updateTitleHint();
   f.del.checked = item.deleteOriginal;
   f.del.addEventListener('change', () => { item.deleteOriginal = f.del.checked; });
 
@@ -510,7 +519,7 @@ function buildEditor(item, right) {
   f.save.addEventListener('click', () => {
     const job = {
       id: item.id, path: item.path, start: item.start, end: item.end, duration: E.dur,
-      quality: item.quality, deleteOriginal: item.deleteOriginal, sendTelegram: item.sendTelegram !== false, info: Object.assign({}, info),
+      quality: item.quality, deleteOriginal: item.deleteOriginal, sendTelegram: item.sendTelegram !== false, title: (item.title || '').trim(), info: Object.assign({}, info),
     };
     item.job = job;
     item.state = 'queued';

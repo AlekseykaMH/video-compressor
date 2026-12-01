@@ -189,10 +189,11 @@ class TelegramManager extends EventEmitter {
   }
 
   /** Ставит готовое видео в очередь отправки. Возвращает id задания. */
-  enqueue({ jobId, file, info }) {
+  enqueue({ jobId, file, info, title }) {
     const dir = this.ensureFiles();
     const name = path.basename(file);
-    const base = path.parse(file).name;
+    // {name} в подписи — описание, которое ввёл пользователь, а если его нет, то название файла
+    const base = (title && title.trim()) || path.parse(file).name;
     const id = `${Date.now()}-${String(jobId).replace(/[^\w-]/g, '_')}`;
     const task = {
       id, jobId, file, name,

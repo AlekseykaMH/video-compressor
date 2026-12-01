@@ -38,6 +38,10 @@ execFileSync(ffmpeg.ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'test
   await page.waitForTimeout(500);
   await page.screenshot({ path: path.join(shots, 'tg-1-editor.png') });
 
+  assert.equal(await page.getAttribute('[data-f=title]', 'placeholder'), 'Короткое описание отката');
+  await page.fill('[data-f=title]', 'Крутой откат: финал/раунд?');
+  assert.match(await page.textContent('[data-f=titleHint]'), /Крутой откат финалраунд\.mp4.*Telegram/);
+  await page.screenshot({ path: path.join(shots, 'tg-0-title.png') });
   await page.fill('[data-f=inStart]', '1');
   await page.press('[data-f=inStart]', 'Enter');
   await page.click('[data-f=save]');
@@ -46,8 +50,9 @@ execFileSync(ffmpeg.ffmpegPath, ['-y', '-v', 'error', '-f', 'lavfi', '-i', 'test
   const send = m.calls.find((c) => c.method === 'sendVideo');
   assert.ok(send, 'видео должно уйти в Telegram');
   assert.match(send.text, /name="chat_id"\r\n\r\n@my_channel/);
-  assert.match(send.body.toString('utf8'), /name="caption"\r\n\r\nролик · 0:05/);
+  assert.ok(send.body.toString('utf8').includes('name="caption"\r\n\r\nКрутой откат: финал/раунд? · 0:05'), 'подпись = описание как есть');
   assert.ok(fs.readdirSync(path.join(botDir, 'sent')).length === 1);
+  assert.deepEqual(fs.readdirSync(path.join(tmp, 'out')), ['Крутой откат финалраунд.mp4'], 'имя файла из описания');
   await page.click('.it');
   await page.waitForSelector('.tgline.ok');
   await page.screenshot({ path: path.join(shots, 'tg-2-sent.png') });
